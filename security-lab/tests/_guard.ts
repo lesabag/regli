@@ -9,7 +9,10 @@
 //   - no production endpoints or live credentials in the environment
 //   - reviewed lab config in an unlinked workdir (security-lab/.work)
 //   - lab containers belong to project regli-security-lab, were started from that
-//     workdir, and expose exactly the loopback ports used here
+//     workdir, are the only containers of that project, publish ports on
+//     127.0.0.1 only, and the lab ports are not reachable through any
+//     non-loopback host address (unless REGLI_SECURITY_LAB_ACCEPT_LAN_EXPOSURE=1
+//     explicitly acknowledges the known Docker Desktop limitation)
 //   - keys come from `supabase status --workdir security-lab/.work`, are HS256 demo
 //     keys signed with that stack's own secret, and carry no project ref
 //   - the per-setup instance nonce matches over psql AND over REST
@@ -24,6 +27,8 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHmac } from 'node:crypto'
 import { readFileSync, statSync, existsSync } from 'node:fs'
+import { connect } from 'node:net'
+import { networkInterfaces } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { TestContext } from 'node:test'
@@ -43,7 +48,7 @@ export type Lab = { mode: Mode; anon: string; service: string; nonce: string }
 
 // ---------------------------------------------------------------- processes
 
-function scrubbedEnv(): NodeJS.ProcessEnv {
+export function scrubbedEnv(): NodeJS.ProcessEnv {
   const keep = ['PATH', 'HOME', 'TMPDIR', 'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG']
   const env: NodeJS.ProcessEnv = {}
   for (const k of keep) if (process.env[k]) env[k] = process.env[k]
@@ -66,7 +71,7 @@ export function readSql(name: string): string {
   return readFileSync(join(LAB_ROOT, 'sql', name), 'utf8')
 }
 
-function identityPrelude(nonce: string): string {
+export function identityPrelude(nonce: string): string {
   assert.match(nonce, /^[0-9a-f]{64}$/, 'malformed lab nonce')
   return `do $$ begin
   if to_regclass('security_lab.lab_instance') is null
@@ -191,27 +196,81 @@ function inspect(container: string): Record<string, unknown> | null {
   return (JSON.parse(r.stdout) as Record<string, unknown>[])[0] ?? null
 }
 
-export function assertContainers() {
-  const expectPort: Record<string, [string, string] | null> = {
-    [`supabase_db_${LAB_PROJECT}`]: ['5432/tcp', DB_PORT],
-    [`supabase_kong_${LAB_PROJECT}`]: ['8000/tcp', API_PORT],
-    [`supabase_rest_${LAB_PROJECT}`]: null,
-    [`supabase_auth_${LAB_PROJECT}`]: null,
-  }
-  for (const [name, port] of Object.entries(expectPort)) {
-    const c = inspect(name) as { State?: { Running?: boolean }; Config?: { Labels?: Record<string, string> }; NetworkSettings?: { Ports?: Record<string, { HostPort: string }[] | null> } } | null
-    assert.ok(c?.State?.Running, `container ${name} is not running`)
-    assert.equal(c?.Config?.Labels?.['com.supabase.cli.project'], LAB_PROJECT, `${name} belongs to another project`)
-    assert.equal(c?.Config?.Labels?.['com.supabase.cli.workdir'], WORK, `${name} was started from another workdir`)
-    if (port) {
-      const bindings = c?.NetworkSettings?.Ports?.[port[0]] ?? []
-      assert.ok(bindings.length > 0 && bindings.every((b) => b.HostPort === port[1]), `${name} ${port[0]} is not mapped to ${port[1]}`)
+export const LAB_CONTAINERS = ['db', 'kong', 'rest', 'auth'].map((s) => `supabase_${s}_${LAB_PROJECT}`)
+
+export type ContainerSpec = { project: string; workdir: string; port: [string, string] | null; acceptLanExposure: boolean }
+type Inspect = {
+  State?: { Running?: boolean }
+  Config?: { Labels?: Record<string, string> }
+  NetworkSettings?: { Ports?: Record<string, { HostIp: string; HostPort: string }[] | null> }
+}
+
+export function labContainerSpec(name: string): ContainerSpec {
+  const port: [string, string] | null =
+    name === `supabase_db_${LAB_PROJECT}` ? ['5432/tcp', DB_PORT]
+      : name === `supabase_kong_${LAB_PROJECT}` ? ['8000/tcp', API_PORT] : null
+  return { project: LAB_PROJECT, workdir: WORK, port, acceptLanExposure: lanExposureAccepted() }
+}
+
+// Docker Desktop + Supabase CLI publish lab ports on all interfaces (the CLI has no
+// bind-address option and Docker Desktop ignores network-level loopback defaults).
+// Until that is solved, running requires an explicit, logged acknowledgment.
+export function lanExposureAccepted(): boolean {
+  return process.env.REGLI_SECURITY_LAB_ACCEPT_LAN_EXPOSURE === '1'
+}
+
+// Pure check of one container's `docker inspect` document (unit-testable with
+// tampered documents). Every published port must be bound to 127.0.0.1 only.
+export function checkContainer(name: string, c: Inspect | null, spec: ContainerSpec) {
+  assert.ok(c?.State?.Running, `container ${name} is not running`)
+  assert.equal(c?.Config?.Labels?.['com.supabase.cli.project'], spec.project, `${name} belongs to another project`)
+  assert.equal(c?.Config?.Labels?.['com.supabase.cli.workdir'], spec.workdir, `${name} was started from another workdir`)
+  const published = Object.entries(c?.NetworkSettings?.Ports ?? {}).filter(([, b]) => b && b.length > 0)
+  for (const [cport, bindings] of published) {
+    for (const b of bindings ?? []) {
+      if (spec.acceptLanExposure && (b.HostIp === '0.0.0.0' || b.HostIp === '::')) continue
+      assert.equal(b.HostIp, '127.0.0.1', `${name} ${cport} is published on ${b.HostIp || 'all interfaces'}:${b.HostPort} (must be 127.0.0.1 only; see README "Network exposure")`)
     }
   }
-  for (const unwanted of ['edge_runtime', 'realtime', 'storage', 'studio', 'pg_meta', 'imgproxy', 'inbucket', 'analytics', 'vector', 'pooler']) {
-    assert.equal(inspect(`supabase_${unwanted}_${LAB_PROJECT}`)?.['State'] ? 'running' : 'absent', 'absent',
-      `service ${unwanted} must not run in the lab`)
+  if (spec.port) {
+    const bindings = c?.NetworkSettings?.Ports?.[spec.port[0]] ?? []
+    assert.ok(bindings.length > 0 && bindings.every((b) => b.HostPort === spec.port![1]), `${name} ${spec.port[0]} is not mapped to ${spec.port[1]}`)
+  } else {
+    assert.equal(published.length, 0, `${name} must not publish any port`)
   }
+}
+
+export function assertContainers() {
+  for (const name of LAB_CONTAINERS) checkContainer(name, inspect(name) as Inspect | null, labContainerSpec(name))
+  // No other container may carry this project's label (e.g. an extra service).
+  const r = run('docker', ['ps', '-a', '--filter', `label=com.supabase.cli.project=${LAB_PROJECT}`, '--format', '{{.Names}}'])
+  assert.equal(r.code, 0, 'docker ps failed')
+  assert.deepEqual(r.stdout.split('\n').filter(Boolean).sort(), [...LAB_CONTAINERS].sort(), 'unexpected containers in the lab project')
+  for (const unwanted of ['edge_runtime', 'realtime', 'storage', 'studio', 'pg_meta', 'imgproxy', 'inbucket', 'analytics', 'vector', 'pooler']) {
+    assert.equal(inspect(`supabase_${unwanted}_${LAB_PROJECT}`)?.['State'] ? 'present' : 'absent', 'absent',
+      `service ${unwanted} must not exist in the lab`)
+  }
+}
+
+// Runtime proof that the lab ports are not reachable through any non-loopback
+// host address (LAN, VPN, ...). Any successful TCP connect fails the run.
+export async function assertNotReachableExternally(ports = [API_PORT, DB_PORT], accept = lanExposureAccepted()) {
+  const addrs = Object.values(networkInterfaces()).flat()
+    .filter((a): a is NonNullable<typeof a> => !!a && !a.internal && (a.family === 'IPv4' || !a.address.startsWith('fe80')))
+    .map((a) => a.address)
+  const reachable: string[] = []
+  await Promise.all(addrs.flatMap((host) => ports.map((port) => new Promise<void>((resolve) => {
+    const sock = connect({ host, port: Number(port), timeout: 1500 })
+    sock.once('connect', () => { reachable.push(`${host}:${port}`); sock.destroy(); resolve() })
+    sock.once('timeout', () => { sock.destroy(); resolve() })
+    sock.once('error', () => resolve())
+  }))))
+  if (reachable.length > 0 && accept) {
+    console.warn(`security-lab: WARNING lab ports reachable via ${reachable.join(', ')} (REGLI_SECURITY_LAB_ACCEPT_LAN_EXPOSURE=1)`)
+    return addrs
+  }
+  assert.deepEqual(reachable, [], `lab ports reachable through non-loopback addresses: ${reachable.join(', ')} (see README "Network exposure")`)
+  return addrs
 }
 
 function decodeDemoKey(key: string, secret: string, role: string) {
@@ -262,6 +321,7 @@ async function establish(): Promise<Lab> {
   assertNoProductionEnv()
   assertWorkdir()
   assertContainers()
+  await assertNotReachableExternally()
   const { anon, service } = readStatus()
   const lab: Lab = { mode, anon, service, nonce: readNonce() }
   psqlOk(lab, 'select 1;', { write: true }) // nonce over psql

@@ -63,3 +63,25 @@ regression R11 PASS
 regression R12 PASS
 regression R13 PASS
 regression R14 PASS
+
+guards C1 REFUSED
+guards C2 REFUSED
+guards C3 REFUSED
+guards C4 REFUSED
+guards C5 REFUSED
+guards C6 REFUSED
+guards C7 REFUSED
+guards C8 REFUSED
+guards C9 REFUSED
+guards C10 REFUSED
+guards N1 REFUSED
+guards E1 REFUSED
+guards E2 REFUSED
+guards E3 REFUSED
+guards E4 REFUSED
+guards E5 REFUSED
+guards E6 REFUSED
+guards E7 REFUSED
+guards E8 REFUSED
+timeouts L0 PASS
+timeouts L3 NOT_LEAKED

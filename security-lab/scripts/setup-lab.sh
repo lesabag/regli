@@ -2,7 +2,8 @@
 # Start a fresh, disposable, isolated lab and load the production schema baseline.
 #   1. refuse if a lab is already running (teardown first)
 #   2. start db/auth/rest/kong only, from security-lab/.work (never the app project)
-#   3. verify container identity and port mapping
+#   3. verify container identity, port mapping and loopback-only port binding
+#      (fails closed unless REGLI_SECURITY_LAB_ACCEPT_LAN_EXPOSURE=1; see README)
 #   4. per-setup instance nonce (security_lab.lab_instance), created by a generated
 #      lab-only bootstrap migration so PostgREST can expose it at startup
 #   5. restore baseline/schema.sql in one transaction, in the same session as the
@@ -33,7 +34,7 @@ instance_migration_sql "$(cat "$WORK/lab-instance")" >"$WORK/supabase/migrations
 
 log "starting isolated stack ($LAB_PROJECT)"
 lab_cli start >"$WORK/logs/start.log" 2>&1 || { tail -20 "$WORK/logs/start.log" >&2; die "supabase start failed"; }
-assert_containers
+( assert_containers ) || { log "stopping lab: container checks failed"; lab_cli stop --no-backup >/dev/null 2>&1; exit 1; }
 echo "select 1;" | { identity_prelude; cat; } | lab_psql >/dev/null || die "instance nonce not present in the lab database"
 
 log "restoring schema baseline (single transaction)"

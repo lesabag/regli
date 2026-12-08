@@ -22,7 +22,8 @@ sql/guard-invariants.sql        profile-guard bypass detectors + reviewed facts
 sql/isolation.sql               outbound-integration probe (cron, webhooks, pg_net queue, FDW, callers)
 scripts/setup-lab.sh            fresh lab: start, nonce, restore baseline, isolation + fingerprint check
 scripts/apply-migration.sh      apply ONE approved migration with the real runner (`migration up --local`)
-scripts/run-hotfix-a.sh         full reproduction: setup -> before suites -> apply -> after suites
+scripts/run-hotfix-a.sh         full reproduction: setup -> before suites -> apply -> after suites;
+                                tears the lab down on exit unless REGLI_SECURITY_LAB_KEEP=1
 scripts/teardown-lab.sh         stop and delete lab volumes (`--purge` also deletes .work/)
 scripts/verify-fingerprint.sh   lab / remote (read-only) / diff
 scripts/dump-baseline.sh        create or import the schema baseline (read-only on remote)
@@ -52,7 +53,8 @@ Every suite calls `lab(t)` from `tests/_guard.ts` before doing anything:
 | Sabotage opt-in | atomicity suite requires `ALLOW_LAB_SABOTAGE=1` (before mode only) |
 | No production endpoints/credentials | refuses if any env var contains a `*.supabase.co/in/net` URL, `sk_/rk_/pk_live_` or `sb_secret_` |
 | Unlinked, reviewed workdir | `.work/supabase/.temp/project-ref` etc. must not exist; `.work` config must equal `lab/config.toml` |
-| Container identity | db/kong/rest/auth containers carry `com.supabase.cli.project=regli-security-lab` and `com.supabase.cli.workdir=<.work>`; ports map to 55321/55322; no other services run |
+| Container identity | db/kong/rest/auth containers carry `com.supabase.cli.project=regli-security-lab` and `com.supabase.cli.workdir=<.work>`; they are the only containers with that project label; ports map to 55321/55322; rest/auth publish nothing; no other services exist |
+| Loopback-only exposure | every published port must be bound to `127.0.0.1`, and a TCP probe through every non-loopback host address must fail. See "Network exposure" |
 | Exact loopback endpoint | API must be exactly `http://127.0.0.1:55321`; every request is built from that origin, redirects refused |
 | Keys | from `supabase status --workdir .work` only; HS256, signed with that stack's own secret, `iss=supabase-demo`, no project `ref`; kept in memory, never printed |
 | Connection identity before every write | per-setup random nonce in `security_lab.lab_instance`, file `.work/lab-instance` (0600). REST writes are preceded by a REST read of the nonce; SQL writes run in a psql session that first verifies the nonce on that same connection |
@@ -81,8 +83,7 @@ directory.
 ## Run
 
 ```sh
-security-lab/scripts/run-hotfix-a.sh      # fresh lab, before + after suites, leaves lab running post-fix
-security-lab/scripts/teardown-lab.sh      # when done
+security-lab/scripts/run-hotfix-a.sh      # fresh lab, before + after suites, then teardown
 ```
 
 Or step by step:
@@ -102,6 +103,8 @@ REGLI_SECURITY_LAB=1 REGLI_SECURITY_LAB_MODE=after npm run test:security-lab
 | `rest-authz.lab.ts` | 43 REST cases through real Auth + PostgREST; outcomes verified from DB state |
 | `db-privileges.lab.ts` | 6 SQL role-switch calls of both wallet RPC overloads (rolled back), with denial reason checked |
 | `migration-atomicity.lab.ts` | A1 precondition and A2 postcondition failure under `supabase migration up`; proves whole-file rollback and restores the exact fingerprint |
+| `migration-timeouts.lab.ts` | L0 migration starts with `SET LOCAL lock_timeout '5s'` / `statement_timeout '60s'`; L1 both in effect during the migration's DDL under the real runner; L2 a concurrent `profiles` writer makes the migration abort with a lock timeout (~5s) and no partial changes; L3 the settings don't leak into the next transaction of the same runner session |
+| `safety-guards.lab.ts` | C1-C10 container identity/port-binding tampers (tampered inspect documents, decoy containers), N1 reachability detector, E1-E8 environment/mode/link/nonce/permissions/config tampers; each must refuse before any test runs |
 | `regression-invariants.lab.ts` | R1-R14: migration pinned and transaction-safe; no definer/foreign-trigger/late-trigger bypass (detectors self-tested with canaries); API roles can't disable triggers; wallet privileges; guard definition; guard sees earlier triggers; exact fingerprint delta; isolation |
 
 Each suite compares its executed case IDs and outcomes with
@@ -117,8 +120,23 @@ Each suite compares its executed case IDs and outcomes with
 
 - Schema-only baseline: no production data, no Edge Functions, no Stripe. Stripe
   coverage here is database-level only.
-- Docker publishes the lab ports on all interfaces (Supabase CLI default). The lab
-  only ever holds synthetic data and public demo keys, but treat it as reachable from
-  your local network while it is running.
+- See "Network exposure" below.
 - The live-only `ensure_rls` event trigger isn't part of the dump; its function is.
   It has no effect on these tests.
+
+## Network exposure
+
+Supabase CLI 2.112.0 publishes the API (kong) and DB ports with an empty host IP and has
+no bind-address option. Docker Desktop 29.10.1 then binds them on `0.0.0.0` and `::`, and
+ignores the network-level default `com.docker.network.bridge.host_binding_ipv4=127.0.0.1`
+(verified with a plain `docker run`; only an explicit `-p 127.0.0.1:...` binds to loopback).
+So the lab is reachable from the local network while it runs.
+
+The guards therefore refuse to run by default. To run anyway, set
+`REGLI_SECURITY_LAB_ACCEPT_LAN_EXPOSURE=1`. Every check then logs a warning naming the
+reachable addresses. `run-hotfix-a.sh` tears the stack down on exit, so exposure lasts only
+for the run (about 2 minutes). The lab holds only synthetic users and public demo keys.
+
+Loopback-only options, none adopted yet: Docker Desktop daemon `"ip": "127.0.0.1"` (global
+setting), a host firewall rule (global), or re-creating the kong/db containers with explicit
+`127.0.0.1` bindings after `supabase start`.

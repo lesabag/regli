@@ -11,6 +11,13 @@
 -- opens for this file. Any failed precondition or postcondition raises, and the whole
 -- file (revokes, function, trigger) is rolled back. No control is ever skipped silently.
 
+-- Bounded locking: CREATE TRIGGER needs a SHARE ROW EXCLUSIVE lock on public.profiles.
+-- If a writer holds a conflicting lock, give up after 5s (whole file rolls back) instead
+-- of queueing every subsequent profiles write behind this migration. SET LOCAL ends with
+-- this file's transaction, so nothing leaks into later transactions or sessions.
+SET LOCAL lock_timeout = '5s';
+SET LOCAL statement_timeout = '60s';
+
 -- ---------------------------------------------------------------------------
 -- 0. Preconditions: abort if live objects differ from what was reviewed.
 -- ---------------------------------------------------------------------------

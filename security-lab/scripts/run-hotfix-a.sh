@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # End-to-end reproduction of the Hotfix A security results on disposable state:
 # fresh lab -> before-fix suites (vulnerabilities reproduced, atomicity sabotage)
-# -> real migration runner -> after-fix suites. Leaves the lab running in the
-# post-fix state; run scripts/teardown-lab.sh afterwards.
+# -> real migration runner -> after-fix suites. The lab is torn down on exit (also on
+# failure) unless REGLI_SECURITY_LAB_KEEP=1, so an exposed stack never lingers.
 source "$(dirname "$0")/lib.sh"
 cd "$REPO_ROOT"
+[[ "${REGLI_SECURITY_LAB_KEEP:-}" == "1" ]] || trap '"$LAB_ROOT/scripts/teardown-lab.sh"' EXIT
 
 "$LAB_ROOT/scripts/teardown-lab.sh"
 "$LAB_ROOT/scripts/setup-lab.sh"

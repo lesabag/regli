@@ -13,6 +13,8 @@ BASELINE_DIR="$LAB_ROOT/baseline"
 LAB_PROJECT="regli-security-lab"
 DB_CONTAINER="supabase_db_${LAB_PROJECT}"
 KONG_CONTAINER="supabase_kong_${LAB_PROJECT}"
+LAB_NETWORK="supabase_network_${LAB_PROJECT}"
+LAB_CONTAINERS="supabase_auth_${LAB_PROJECT} supabase_db_${LAB_PROJECT} supabase_kong_${LAB_PROJECT} supabase_rest_${LAB_PROJECT}"
 LAB_API_URL="http://127.0.0.1:55321"
 LAB_API_PORT="55321"
 LAB_DB_PORT="55322"
@@ -64,7 +66,24 @@ assert_containers() {
   done
   [[ "$(host_port "$KONG_CONTAINER" 8000/tcp)" == "$LAB_API_PORT" ]] || die "API port mapping is not $LAB_API_PORT"
   [[ "$(host_port "$DB_CONTAINER" 5432/tcp)" == "$LAB_DB_PORT" ]] || die "DB port mapping is not $LAB_DB_PORT"
+  # Every published port of every lab container must be bound to 127.0.0.1 only.
+  local ips
+  for c in $LAB_CONTAINERS; do
+    ips="$(docker inspect -f '{{range $p, $b := .NetworkSettings.Ports}}{{range $b}}{{.HostIp}} {{end}}{{end}}' "$c")"
+    for ip in $ips; do
+      [[ "$ip" == "127.0.0.1" ]] && continue
+      if [[ "${REGLI_SECURITY_LAB_ACCEPT_LAN_EXPOSURE:-}" == "1" && ( "$ip" == "0.0.0.0" || "$ip" == "::" ) ]]; then
+        log "WARNING: $c publishes a port on $ip (REGLI_SECURITY_LAB_ACCEPT_LAN_EXPOSURE=1)"; continue
+      fi
+      die "$c publishes a port on ${ip:-all interfaces} (must be 127.0.0.1; see README \"Network exposure\")"
+    done
+  done
+  local names
+  names="$(docker ps -a --filter "label=com.supabase.cli.project=$LAB_PROJECT" --format '{{.Names}}' | sort | tr '\n' ' ')"
+  [[ "$names" == "$LAB_CONTAINERS " ]] || die "unexpected containers in the lab project: $names"
 }
+
+
 
 assert_lab() { assert_not_linked; assert_lab_config; assert_containers; }
 
