@@ -1,0 +1,6 @@
+# Exposed (anon/authenticated) SECURITY DEFINER functions that use dynamic SQL,
+# reviewed as not able to write public.profiles. Any addition or body change fails
+# the regression suite until it is reviewed and added here.
+#   rls_auto_enable(): event-trigger function; only runs ALTER TABLE ... ENABLE ROW LEVEL SECURITY
+#   on newly created public tables (errors outside an event-trigger context).
+rls_auto_enable() md5=99be20677b456ea8d3be47bdd44fb369

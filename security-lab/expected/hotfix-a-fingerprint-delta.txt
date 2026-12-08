@@ -1,0 +1,8 @@
+# Exact security-fingerprint delta produced by 2026120701_security_hotfix_a_privileges.sql
+# ('-' removed, '+' added; sql/fingerprint.sql format). Anything else changing fails the test.
+- fn credit_walker_wallet(uuid,uuid,numeric,text,text) | secdef=true owner=postgres cfg=- anon=true auth=true svc=true md5=698281af156a9b8a88bd2678c0deed6c
+- fn credit_walker_wallet(uuid,uuid,numeric,text) | secdef=true owner=postgres cfg=- anon=true auth=true svc=true md5=c36f0a3a26ed1d839b1c9d4913d57410
++ fn credit_walker_wallet(uuid,uuid,numeric,text,text) | secdef=true owner=postgres cfg=search_path="" anon=false auth=false svc=true md5=698281af156a9b8a88bd2678c0deed6c
++ fn credit_walker_wallet(uuid,uuid,numeric,text) | secdef=true owner=postgres cfg=search_path="" anon=false auth=false svc=true md5=c36f0a3a26ed1d839b1c9d4913d57410
++ fn guard_profile_privileged_columns() | secdef=false owner=postgres cfg=search_path="" anon=false auth=false svc=true md5=9f66dd133c3d74d5795e2cff09cbd50c
++ trigger profiles zzz_profiles_guard_privileged_columns | CREATE TRIGGER zzz_profiles_guard_privileged_columns BEFORE INSERT OR UPDATE ON public.profiles FOR EACH ROW EXECUTE FUNCTION guard_profile_privileged_columns()

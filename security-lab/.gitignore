@@ -1,0 +1,7 @@
+# Never commit: production schema dumps, fingerprints of production, lab runtime
+# state (instance nonce, logs, CLI temp files) or any credentials.
+/baseline/
+/.work/
+*.dump.sql
+*.log
+*.env
