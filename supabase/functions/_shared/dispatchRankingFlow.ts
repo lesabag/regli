@@ -1,4 +1,4 @@
-import type { SupabaseClient } from 'npm:@supabase/supabase-js@2'
+import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.100.0'
 import type { RankedCandidate } from './dispatch.ts'
 import {
   distanceKm,
