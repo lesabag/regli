@@ -402,8 +402,17 @@ describe('edgeAuth fails closed on Auth failures', () => {
   const reqWith = (token: string) => new Request('http://edge.invalid/fn', { method: 'POST', headers: { Authorization: `Bearer ${token}` } })
   const respond = (status: number, body: unknown) => (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch
   const cases: Array<[string, typeof fetch]> = [
-    ['Auth hangs past the timeout', ((_u: unknown, init?: RequestInit) => new Promise((_resolve, reject) => {
-      init?.signal?.addEventListener('abort', () => reject(new DOMException('timed out', 'TimeoutError')))
+    // Auth is too slow: it would eventually answer with SUCCESS (valid admin probe / valid user)
+    // after 3s, so only the client-side timeout (50ms here) can make the caller anonymous.
+    // The pending response is a referenced timer, like the open socket of a real hung request:
+    // Node does not count AbortSignal.timeout's own timer as activity, and without a referenced
+    // handle Node 22's test runner cancels the rest of the file instead of waiting.
+    ['Auth hangs past the timeout', ((u: unknown, init?: RequestInit) => new Promise((resolve, reject) => {
+      const late = String(u).includes('/auth/v1/admin/')
+        ? new Response(JSON.stringify({ code: 404, error_code: 'user_not_found' }), { status: 404 })
+        : new Response(JSON.stringify({ id: 'late-user', aud: 'authenticated', role: 'authenticated' }), { status: 200 })
+      const socket = setTimeout(() => resolve(late), 3000)
+      init?.signal?.addEventListener('abort', () => { clearTimeout(socket); reject(new DOMException('timed out', 'TimeoutError')) })
     })) as unknown as typeof fetch],
     ['network error', (async () => { throw new TypeError('fetch failed') }) as unknown as typeof fetch],
     ['Auth 500', respond(500, { msg: 'internal' })],
@@ -413,12 +422,12 @@ describe('edgeAuth fails closed on Auth failures', () => {
     ['probe answers 404 with non-JSON body', (async () => new Response('user_not_found', { status: 404 })) as unknown as typeof fetch],
   ]
   for (const [label, fetchImpl] of cases) {
-    test(`service_role claim: ${label} -> anonymous`, async () => {
+    test(`service_role claim: ${label} -> anonymous`, { timeout: 5000 }, async () => {
       const caller = await resolveEdgeCaller(reqWith(CRON_SERVICE_ROLE_JWT), { ...baseDeps, fetch: fetchImpl, authTimeoutMs: 50 })
       assert.equal(caller.kind, 'anonymous')
     })
     if (label === 'probe answers 200 (unexpected)') continue // 200 + id is the legitimate /auth/v1/user success
-    test(`user token: ${label} -> anonymous`, async () => {
+    test(`user token: ${label} -> anonymous`, { timeout: 5000 }, async () => {
       const caller = await resolveEdgeCaller(reqWith(TOKEN_A), { ...baseDeps, fetch: fetchImpl, authTimeoutMs: 50 })
       assert.equal(caller.kind, 'anonymous')
     })
