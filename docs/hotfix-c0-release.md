@@ -69,8 +69,21 @@ deploying:
 security-lab/scripts/c0-release-sources.sh release/c0-production --check security-lab/expected/c0-release-sources.txt
 ```
 
-Remote import note: `npm:@supabase/supabase-js@2` is a floating major version (as in the
-currently deployed bundles). A fresh deploy bundles the latest 2.x at deploy time.
+Remote import note: the C0 bundles import `npm:@supabase/supabase-js@2.100.0`, which is the
+version the Edge tests run against. `tests/supabase-sdk-pin.test.ts` and the Edge test harness
+fail if an import floats or differs from the installed package. Before the pin, the deployed
+bundles used `npm:@supabase/supabase-js@2`, which resolves to the latest 2.x at deploy time.
+
+The pin does not make the bundle fully reproducible:
+- 2.100.0 pins its own `@supabase/*` packages exactly;
+- its transitive npm dependencies still resolve by semver range at deploy time:
+  - `ws ^8.18.2` (resolved to 8.23.1 on 2026-12-09, which contains the ws advisory fixes);
+  - `@supabase/phoenix ^0.4.0`;
+  - `iceberg-js ^0.8.1`.
+- The C0 functions do not use realtime, the only consumer of `ws`.
+
+`accept-dispatch` and `decline-dispatch` also import `_shared/dispatch.ts`, so they pick up the
+pin on their next deploy. They are not part of C0.
 
 ## 2. Deployment order and gates
 

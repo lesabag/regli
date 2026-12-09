@@ -10,6 +10,7 @@
 //
 // All credentials here are synthetic placeholders.
 
+import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import path from 'node:path'
@@ -19,6 +20,8 @@ const SHIMS = path.join(ROOT, 'tests', 'helpers', 'shims')
 // Override only to replay the suite against another copy of the sources (for example
 // the currently deployed code) to prove the tests detect the vulnerability.
 const FUNCTIONS_DIR = process.env.EDGE_HARNESS_FUNCTIONS_DIR ?? path.join(ROOT, 'supabase', 'functions')
+// supabase-js version actually installed for the tests (the handlers' pinned imports must equal it).
+export const INSTALLED_SUPABASE_JS = (JSON.parse(readFileSync(path.join(ROOT, 'node_modules', '@supabase', 'supabase-js', 'package.json'), 'utf8')) as { version: string }).version
 
 export type Row = Record<string, unknown>
 export type RecordedCall = { method: string; path: string; search: string; body: unknown; authorization: string | null }
@@ -79,7 +82,13 @@ registerHooks({
     if (/^https:\/\/deno\.land\/std@[^/]+\/http\/server\.ts$/.test(specifier)) {
       return { url: pathToFileURL(path.join(SHIMS, 'deno-serve.ts')).href, shortCircuit: true }
     }
-    if (specifier === 'npm:@supabase/supabase-js@2' || /^https:\/\/esm\.sh\/@supabase\/supabase-js@/.test(specifier)) {
+    const sdk = /^(?:npm:|https:\/\/esm\.sh\/)@supabase\/supabase-js@([^/?]+)$/.exec(specifier)
+    if (sdk) {
+      // Fail closed: the handlers must run against exactly the SDK version they pin. A floating
+      // range (e.g. "@2") or a different pinned version would test something else than deploys.
+      if (sdk[1] !== INSTALLED_SUPABASE_JS) {
+        throw new Error(`edge-harness: ${specifier} does not match installed @supabase/supabase-js ${INSTALLED_SUPABASE_JS}`)
+      }
       return nextResolve('@supabase/supabase-js', { ...context, parentURL: pathToFileURL(path.join(ROOT, 'package.json')).href })
     }
     if (/^https:\/\/esm\.sh\/stripe@/.test(specifier)) {
