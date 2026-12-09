@@ -84,7 +84,20 @@ directory.
 
 ```sh
 security-lab/scripts/run-hotfix-a.sh      # fresh lab, before + after suites, then teardown
+security-lab/scripts/run-c0.sh            # Hotfix C0 on the post-Hotfix-A baseline (baseline-c0/)
 ```
+
+`run-c0.sh` uses `REGLI_SECURITY_LAB_BASELINE=baseline-c0`, a separate post-Hotfix-A
+dump. The original pre-fix `baseline/` is kept unchanged for Hotfix A. The script runs
+these steps:
+
+1. Builds a fresh lab and records Hotfix A as applied.
+2. Runs every suite with `MODE=after C0=before`. The C0 bypasses must reproduce, and
+   Hotfix A must still hold.
+3. Applies `2026120901_security_c0_dispatch_authorization.sql` through the real
+   migration runner.
+4. Requires the fingerprint delta to equal `expected/c0-fingerprint-delta.txt` exactly.
+5. Reruns every suite with `C0=after`.
 
 Or step by step:
 
@@ -106,6 +119,8 @@ REGLI_SECURITY_LAB=1 REGLI_SECURITY_LAB_MODE=after npm run test:security-lab
 | `migration-timeouts.lab.ts` | L0 migration starts with `SET LOCAL lock_timeout '5s'` / `statement_timeout '60s'`; L1 both in effect during the migration's DDL under the real runner; L2 a concurrent `profiles` writer makes the migration abort with a lock timeout (~5s) and no partial changes; L3 the settings don't leak into the next transaction of the same runner session |
 | `docker-loopback-proxy.test.ts` | Docker-free policy tests of the loopback proxy (pinning, rejected bindings, parser-differential bypasses, pipelining); run by `setup-lab.sh` before any container exists |
 | `safety-guards.lab.ts` | C1-C10 container identity/port-binding tampers (tampered inspect documents, decoy containers), N1 reachability detector, E1-E8 environment/mode/link/nonce/permissions/config tampers; each must refuse before any test runs |
+| `c0-dispatch-authz.lab.ts` | C0: SQL role-switch matrix of the 5 dispatch RPCs; cron 33 command; `active_dispatch_offers` through PostgREST (anon, other walker, client, walker-app queries, service_role, writes); RPC hijack; legitimate accept/decline/recovery/advance/log flows; post-migration structure |
+| `c0-migration-atomicity.lab.ts` | C0 X1 late failure, X2 drifted-view precondition, X3 lock timeout; fingerprint byte-identical after each |
 | `regression-invariants.lab.ts` | R1-R14: migration pinned and transaction-safe; no definer/foreign-trigger/late-trigger bypass (detectors self-tested with canaries); API roles can't disable triggers; wallet privileges; guard definition; guard sees earlier triggers; exact fingerprint delta; isolation |
 
 Each suite compares its executed case IDs and outcomes with

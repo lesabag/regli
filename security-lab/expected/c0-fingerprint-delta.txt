@@ -1,0 +1,15 @@
+- fn accept_dispatch_attempt(uuid,uuid,uuid) | secdef=true owner=postgres cfg=- anon=true auth=true svc=true md5=0081e87f4eccdd99cbc858ba506387d3
++ fn accept_dispatch_attempt(uuid,uuid,uuid) | secdef=true owner=postgres cfg=search_path=public, pg_temp anon=false auth=false svc=true md5=0081e87f4eccdd99cbc858ba506387d3
+- fn advance_dispatch_request(uuid,integer) | secdef=true owner=postgres cfg=- anon=true auth=true svc=true md5=01ff1dfda6bbc7d7caf6efabda4b96c3
++ fn advance_dispatch_request(uuid,integer) | secdef=true owner=postgres cfg=search_path=public, pg_temp anon=false auth=false svc=true md5=01ff1dfda6bbc7d7caf6efabda4b96c3
+- fn decline_dispatch_attempt(uuid,uuid,uuid,integer) | secdef=true owner=postgres cfg=- anon=true auth=true svc=true md5=db4f0cc030fe4ea902ace95d707c4cfa
++ fn decline_dispatch_attempt(uuid,uuid,uuid,integer) | secdef=true owner=postgres cfg=search_path=public, pg_temp anon=false auth=false svc=true md5=db4f0cc030fe4ea902ace95d707c4cfa
+- fn log_dispatch_event(uuid,uuid,text,jsonb) | secdef=true owner=postgres cfg=- anon=true auth=true svc=true md5=5baf51e82121c0c99d3b34318d55744e
++ fn log_dispatch_event(uuid,uuid,text,jsonb) | secdef=true owner=postgres cfg=search_path=public, pg_temp anon=false auth=false svc=true md5=5baf51e82121c0c99d3b34318d55744e
+- fn process_expired_dispatch_attempts(integer,integer) | secdef=true owner=postgres cfg=- anon=true auth=true svc=true md5=ec0a8e334eb401f1e6d53990fcb36272
++ fn process_expired_dispatch_attempts(integer,integer) | secdef=true owner=postgres cfg=search_path=public, pg_temp anon=false auth=false svc=true md5=ec0a8e334eb401f1e6d53990fcb36272
+- tblpriv active_dispatch_offers anon | DELETE,INSERT,SELECT,UPDATE
+- tblpriv active_dispatch_offers authenticated | DELETE,INSERT,SELECT,UPDATE
+- tblpriv active_dispatch_offers service_role | DELETE,INSERT,SELECT,UPDATE
++ tblpriv active_dispatch_offers authenticated | SELECT
++ tblpriv active_dispatch_offers service_role | SELECT

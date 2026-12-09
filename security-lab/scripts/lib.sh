@@ -8,7 +8,11 @@ umask 077
 LAB_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 REPO_ROOT="$(cd "$LAB_ROOT/.." && pwd -P)"
 WORK="$LAB_ROOT/.work"
-BASELINE_DIR="$LAB_ROOT/baseline"
+# Baselines: "baseline" = Hotfix A pre-fix production schema (preserved);
+# "baseline-c0" = post-Hotfix-A production schema used for Hotfix C0.
+LAB_BASELINE="${REGLI_SECURITY_LAB_BASELINE:-baseline}"
+[[ "$LAB_BASELINE" == "baseline" || "$LAB_BASELINE" == "baseline-c0" ]] || { echo "security-lab: ABORT: unknown baseline $LAB_BASELINE" >&2; exit 1; }
+BASELINE_DIR="$LAB_ROOT/$LAB_BASELINE"
 
 LAB_PROJECT="regli-security-lab"
 DB_CONTAINER="supabase_db_${LAB_PROJECT}"

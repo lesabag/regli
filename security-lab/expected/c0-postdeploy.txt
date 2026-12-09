@@ -1,0 +1,22 @@
+api role create on public | false
+api role privileged membership | none
+c0 recorded | true
+cron 29 | run-scheduled-dispatch postgres active=true schedule=* * * * * bearer_jwts=1 masked_cmd_md5=2b405725920ded4e4a6451f80f362abb
+cron 33 | postgres active=true schedule=* * * * * cmd_md5=73037ef453edc5996abaf99c5f41751a
+cron jobs naming C0 objects | 33
+fn accept_dispatch_attempt(uuid,uuid,uuid) | owner=postgres secdef=true cfg=search_path=public, pg_temp md5=0081e87f4eccdd99cbc858ba506387d3 acl={postgres=X/postgres,service_role=X/postgres}
+fn advance_dispatch_request(uuid,integer) | owner=postgres secdef=true cfg=search_path=public, pg_temp md5=01ff1dfda6bbc7d7caf6efabda4b96c3 acl={postgres=X/postgres,service_role=X/postgres}
+fn decline_dispatch_attempt(uuid,uuid,uuid,integer) | owner=postgres secdef=true cfg=search_path=public, pg_temp md5=db4f0cc030fe4ea902ace95d707c4cfa acl={postgres=X/postgres,service_role=X/postgres}
+fn log_dispatch_event(uuid,uuid,text,jsonb) | owner=postgres secdef=true cfg=search_path=public, pg_temp md5=5baf51e82121c0c99d3b34318d55744e acl={postgres=X/postgres,service_role=X/postgres}
+fn overloads | 5
+fn process_expired_dispatch_attempts(integer,integer) | owner=postgres secdef=true cfg=search_path=public, pg_temp md5=ec0a8e334eb401f1e6d53990fcb36272 acl={postgres=X/postgres,service_role=X/postgres}
+hotfix a state | guard_fn_exists=true trigger_exists=true anon_exec_5arg=false recorded=true
+policies naming view | 0
+sql callers | decline_dispatch_attempt secdef=true owner=postgres; process_expired_dispatch_attempts secdef=true owner=postgres
+trigger callers | 0
+view acl | {postgres=arwdDxtm/postgres,authenticated=r/postgres,service_role=r/postgres}
+view def md5 | 53e19c080cb8a47363cee26f4b2b8440
+view dependent views | 0
+view migration precondition | false
+view relkind/owner | v postgres
+view reloptions | security_barrier=true

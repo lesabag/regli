@@ -166,6 +166,21 @@ rollback;`, { write: true })
       assert.equal(psqlOk(lab, "select count(*) from supabase_migrations.schema_migrations where version = '2026120701';"), '1')
       const restored = new Set(readFileSync(join(WORK, 'fingerprint-restored.txt'), 'utf8').split('\n').filter(Boolean))
       const now = new Set(fingerprint(lab))
+      if (process.env.REGLI_SECURITY_LAB_BASELINE === 'baseline-c0') {
+        // Post-Hotfix-A baseline: Hotfix A is already in the restored schema. Prove the
+        // restored state is exactly the pre-fix baseline + the reviewed delta, and that
+        // every Hotfix A line is still present unchanged now.
+        const pre = new Set(readFileSync(join(LAB_ROOT, 'baseline', 'remote-fingerprint.txt'), 'utf8').split('\n').filter(Boolean))
+        const hotfixDelta = [
+          ...[...pre].filter((l) => !restored.has(l)).map((l) => `- ${l}`),
+          ...[...restored].filter((l) => !pre.has(l)).map((l) => `+ ${l}`),
+        ].sort()
+        assert.deepEqual(hotfixDelta, expectedLines('hotfix-a-fingerprint-delta.txt').sort())
+        for (const l of expectedLines('hotfix-a-fingerprint-delta.txt').filter((x) => x.startsWith('+ '))) {
+          assert.ok(now.has(l.slice(2)), `Hotfix A line no longer present: ${l}`)
+        }
+        return
+      }
       const delta = [
         ...[...restored].filter((l) => !now.has(l)).map((l) => `- ${l}`),
         ...[...now].filter((l) => !restored.has(l)).map((l) => `+ ${l}`),
