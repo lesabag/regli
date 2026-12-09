@@ -10,5 +10,6 @@ if docker network inspect "$LAB_NETWORK" >/dev/null 2>&1; then
     || die "refusing to remove a non-lab network"
   docker network rm "$LAB_NETWORK" >/dev/null
 fi
+stop_loopback_proxy
 [[ "${1:-}" == "--purge" ]] && rm -rf "$WORK"
 log "lab stopped"

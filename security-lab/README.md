@@ -54,7 +54,7 @@ Every suite calls `lab(t)` from `tests/_guard.ts` before doing anything:
 | No production endpoints/credentials | refuses if any env var contains a `*.supabase.co/in/net` URL, `sk_/rk_/pk_live_` or `sb_secret_` |
 | Unlinked, reviewed workdir | `.work/supabase/.temp/project-ref` etc. must not exist; `.work` config must equal `lab/config.toml` |
 | Container identity | db/kong/rest/auth containers carry `com.supabase.cli.project=regli-security-lab` and `com.supabase.cli.workdir=<.work>`; they are the only containers with that project label; ports map to 55321/55322; rest/auth publish nothing; no other services exist |
-| Loopback-only exposure | every published port must be bound to `127.0.0.1`, and a TCP probe through every non-loopback host address must fail. See "Network exposure" |
+| Loopback-only exposure | containers are created through the loopback-pinning Docker API proxy; every published port must be bound to `127.0.0.1` (inspect + lsof), and a TCP probe through every non-loopback host address must fail. No override. See "Network exposure" |
 | Exact loopback endpoint | API must be exactly `http://127.0.0.1:55321`; every request is built from that origin, redirects refused |
 | Keys | from `supabase status --workdir .work` only; HS256, signed with that stack's own secret, `iss=supabase-demo`, no project `ref`; kept in memory, never printed |
 | Connection identity before every write | per-setup random nonce in `security_lab.lab_instance`, file `.work/lab-instance` (0600). REST writes are preceded by a REST read of the nonce; SQL writes run in a psql session that first verifies the nonce on that same connection |
@@ -104,6 +104,7 @@ REGLI_SECURITY_LAB=1 REGLI_SECURITY_LAB_MODE=after npm run test:security-lab
 | `db-privileges.lab.ts` | 6 SQL role-switch calls of both wallet RPC overloads (rolled back), with denial reason checked |
 | `migration-atomicity.lab.ts` | A1 precondition and A2 postcondition failure under `supabase migration up`; proves whole-file rollback and restores the exact fingerprint |
 | `migration-timeouts.lab.ts` | L0 migration starts with `SET LOCAL lock_timeout '5s'` / `statement_timeout '60s'`; L1 both in effect during the migration's DDL under the real runner; L2 a concurrent `profiles` writer makes the migration abort with a lock timeout (~5s) and no partial changes; L3 the settings don't leak into the next transaction of the same runner session |
+| `docker-loopback-proxy.test.ts` | Docker-free policy tests of the loopback proxy (pinning, rejected bindings, parser-differential bypasses, pipelining); run by `setup-lab.sh` before any container exists |
 | `safety-guards.lab.ts` | C1-C10 container identity/port-binding tampers (tampered inspect documents, decoy containers), N1 reachability detector, E1-E8 environment/mode/link/nonce/permissions/config tampers; each must refuse before any test runs |
 | `regression-invariants.lab.ts` | R1-R14: migration pinned and transaction-safe; no definer/foreign-trigger/late-trigger bypass (detectors self-tested with canaries); API roles can't disable triggers; wallet privileges; guard definition; guard sees earlier triggers; exact fingerprint delta; isolation |
 
@@ -126,17 +127,41 @@ Each suite compares its executed case IDs and outcomes with
 
 ## Network exposure
 
-Supabase CLI 2.112.0 publishes the API (kong) and DB ports with an empty host IP and has
-no bind-address option. Docker Desktop 29.10.1 then binds them on `0.0.0.0` and `::`, and
-ignores the network-level default `com.docker.network.bridge.host_binding_ipv4=127.0.0.1`
-(verified with a plain `docker run`; only an explicit `-p 127.0.0.1:...` binds to loopback).
-So the lab is reachable from the local network while it runs.
+Supabase CLI 2.112.0 creates the API (kong) and DB containers with an empty host IP for their
+published ports and has no bind-address option. Docker Desktop 29.10.1 would then bind them on
+`0.0.0.0` and `::`. It does honour an explicit host IP given at container creation.
 
-The guards therefore refuse to run by default. To run anyway, set
-`REGLI_SECURITY_LAB_ACCEPT_LAN_EXPOSURE=1`. Every check then logs a warning naming the
-reachable addresses. `run-hotfix-a.sh` tears the stack down on exit, so exposure lasts only
-for the run (about 2 minutes). The lab holds only synthetic users and public demo keys.
+`setup-lab.sh` therefore never lets the CLI talk to Docker directly. It starts
+`scripts/docker-loopback-proxy.py`, a Docker API proxy on a private unix socket (0600, in a
+0700 temp dir), and runs `supabase start` with `DOCKER_HOST` pointing at it. The proxy:
 
-Loopback-only options, none adopted yet: Docker Desktop daemon `"ip": "127.0.0.1"` (global
-setting), a host firewall rule (global), or re-creating the kong/db containers with explicit
-`127.0.0.1` bindings after `supabase start`.
+- rewrites every `POST /containers/create` so each `PortBindings` entry with an empty host IP
+  gets `127.0.0.1` **before** Docker creates the container (no temporary LAN exposure, not
+  even during startup);
+- rejects (HTTP 403) any binding to a non-loopback address (`0.0.0.0`, `::`, a LAN IP),
+  `PublishAllPorts`, host networking, start-time `HostConfig` and swarm/service endpoints;
+- rejects requests Docker (a Go server) could interpret differently from the proxy:
+  absolute-form or percent-encoded targets, empty or dot path segments, non-upper-case
+  methods, case-variant or duplicate JSON keys (Go's JSON decoder matches field names
+  case-insensitively), and `Connection: Upgrade` outside the attach/exec endpoints, so
+  nothing can be pipelined behind an inspected request;
+- self-tests at startup (a `0.0.0.0` binding must be rejected) and is stopped right after
+  `supabase start`.
+
+Before the proxy starts, `setup-lab.sh` runs `tests/docker-loopback-proxy.test.ts`. That
+test runs the real proxy against a fake upstream socket, with no Docker involved, and the
+lab is not created unless it passes. The proxy prevents accidental exposure by a trusted
+client (the Supabase CLI). It is not a sandbox: any local process of the same user can
+reach the Docker socket directly.
+
+After startup, `assert_containers` / `assert_loopback_listeners` (`lsof`) and the test guards
+(`HostIp == 127.0.0.1` for every binding plus a TCP probe through every non-loopback host
+address) still fail closed. There is no override. Docker Desktop's global settings and the
+host firewall are not changed.
+
+The proxy was verified with a plain container before it was used for any Supabase lab:
+
+- a default `-p` was pinned to 127.0.0.1 (lsof showed only `127.0.0.1`);
+- the port was unreachable via the LAN address and via `::1`;
+- explicit `0.0.0.0`, `::`, LAN IPs, `-P` and `--network host` were rejected and no
+  container was left behind.

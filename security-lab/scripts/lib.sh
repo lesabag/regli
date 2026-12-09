@@ -32,6 +32,67 @@ scrubbed() {
 
 lab_cli() { scrubbed supabase --workdir "$WORK" "$@"; }
 
+# ---------------------------------------------------------------------------
+# Loopback-only container creation (see README "Network exposure").
+# The CLI publishes ports with an empty host IP, which Docker Desktop binds on every
+# interface. `supabase start` therefore talks to Docker only through
+# docker-loopback-proxy.py, which pins every binding to 127.0.0.1 in the create request
+# itself and rejects anything else. There is no override.
+# ---------------------------------------------------------------------------
+PROXY_DIR="$WORK/docker-proxy"
+PROXY_SOCK="$PROXY_DIR/docker.sock"
+PROXY_PID="$PROXY_DIR/proxy.pid"
+
+upstream_docker_socket() {
+  [[ -z "${DOCKER_HOST:-}" ]] || die "DOCKER_HOST is set; unset it (the lab resolves the Docker socket from the active context)"
+  local h; h="$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" || die "cannot resolve the Docker context"
+  [[ "$h" == unix://* ]] || die "Docker endpoint is not a local unix socket: $h"
+  echo "${h#unix://}"
+}
+
+start_loopback_proxy() {
+  local upstream; upstream="$(upstream_docker_socket)"
+  [[ -S "$upstream" ]] || die "Docker socket not found"
+  mkdir -p "$PROXY_DIR"; chmod 700 "$PROXY_DIR"
+  python3 -I -B "$LAB_ROOT/scripts/docker-loopback-proxy.py" "$PROXY_SOCK" "$upstream" 2>>"$WORK/logs/docker-proxy.log" &
+  echo $! >"$PROXY_PID"
+  local i; for i in $(seq 1 50); do [[ -S "$PROXY_SOCK" ]] && break; sleep 0.1; done
+  [[ -S "$PROXY_SOCK" ]] || die "loopback proxy did not start"
+  [[ "$(file_mode "$PROXY_SOCK")" == "600" ]] || die "loopback proxy socket is not 0600"
+  # Self-test before the lab may use it: a wildcard binding must be refused.
+  local probe
+  probe="$(curl -s --unix-socket "$PROXY_SOCK" -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+    -d '{"Image":"security-lab-proxy-selftest","HostConfig":{"PortBindings":{"1/tcp":[{"HostIp":"0.0.0.0","HostPort":"1"}]}}}' \
+    'http://docker/containers/create?name=security-lab-proxy-selftest')"
+  [[ "$probe" == "403" ]] || { stop_loopback_proxy; die "loopback proxy self-test failed (HTTP $probe)"; }
+}
+
+stop_loopback_proxy() {
+  if [[ -f "$PROXY_PID" ]]; then
+    kill "$(cat "$PROXY_PID")" 2>/dev/null || true
+    rm -f "$PROXY_PID"
+  fi
+  rm -f "$PROXY_SOCK"
+}
+
+# `supabase start` only through the proxy.
+lab_cli_start() {
+  [[ -S "$PROXY_SOCK" ]] || die "loopback proxy is not running"
+  DOCKER_HOST="unix://$PROXY_SOCK" lab_cli start "$@"
+}
+
+# Host-level proof: every listener on a lab port is bound to loopback only.
+assert_loopback_listeners() {
+  local port addrs
+  for port in "$LAB_API_PORT" "$LAB_DB_PORT"; do
+    addrs="$(lsof -nP -iTCP:"$port" -sTCP:LISTEN 2>/dev/null | awk 'NR>1 {print $9}' | sort -u | tr '\n' ' ')"
+    [[ -n "$addrs" ]] || die "no listener on lab port $port"
+    for a in $addrs; do
+      [[ "$a" == "127.0.0.1:$port" ]] || die "lab port $port is listening on $a (must be 127.0.0.1 only)"
+    done
+  done
+}
+
 file_mode() { stat -f '%Lp' "$1" 2>/dev/null || stat -c '%a' "$1"; }
 
 assert_private_file() {
@@ -72,9 +133,6 @@ assert_containers() {
     ips="$(docker inspect -f '{{range $p, $b := .NetworkSettings.Ports}}{{range $b}}{{.HostIp}} {{end}}{{end}}' "$c")"
     for ip in $ips; do
       [[ "$ip" == "127.0.0.1" ]] && continue
-      if [[ "${REGLI_SECURITY_LAB_ACCEPT_LAN_EXPOSURE:-}" == "1" && ( "$ip" == "0.0.0.0" || "$ip" == "::" ) ]]; then
-        log "WARNING: $c publishes a port on $ip (REGLI_SECURITY_LAB_ACCEPT_LAN_EXPOSURE=1)"; continue
-      fi
       die "$c publishes a port on ${ip:-all interfaces} (must be 127.0.0.1; see README \"Network exposure\")"
     done
   done

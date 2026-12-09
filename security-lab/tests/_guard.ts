@@ -11,8 +11,8 @@
 //   - lab containers belong to project regli-security-lab, were started from that
 //     workdir, are the only containers of that project, publish ports on
 //     127.0.0.1 only, and the lab ports are not reachable through any
-//     non-loopback host address (unless REGLI_SECURITY_LAB_ACCEPT_LAN_EXPOSURE=1
-//     explicitly acknowledges the known Docker Desktop limitation)
+//     non-loopback host address (no override; containers are created through
+//     scripts/docker-loopback-proxy.py, see README "Network exposure")
 //   - keys come from `supabase status --workdir security-lab/.work`, are HS256 demo
 //     keys signed with that stack's own secret, and carry no project ref
 //   - the per-setup instance nonce matches over psql AND over REST
@@ -198,7 +198,7 @@ function inspect(container: string): Record<string, unknown> | null {
 
 export const LAB_CONTAINERS = ['db', 'kong', 'rest', 'auth'].map((s) => `supabase_${s}_${LAB_PROJECT}`)
 
-export type ContainerSpec = { project: string; workdir: string; port: [string, string] | null; acceptLanExposure: boolean }
+export type ContainerSpec = { project: string; workdir: string; port: [string, string] | null }
 type Inspect = {
   State?: { Running?: boolean }
   Config?: { Labels?: Record<string, string> }
@@ -209,14 +209,7 @@ export function labContainerSpec(name: string): ContainerSpec {
   const port: [string, string] | null =
     name === `supabase_db_${LAB_PROJECT}` ? ['5432/tcp', DB_PORT]
       : name === `supabase_kong_${LAB_PROJECT}` ? ['8000/tcp', API_PORT] : null
-  return { project: LAB_PROJECT, workdir: WORK, port, acceptLanExposure: lanExposureAccepted() }
-}
-
-// Docker Desktop + Supabase CLI publish lab ports on all interfaces (the CLI has no
-// bind-address option and Docker Desktop ignores network-level loopback defaults).
-// Until that is solved, running requires an explicit, logged acknowledgment.
-export function lanExposureAccepted(): boolean {
-  return process.env.REGLI_SECURITY_LAB_ACCEPT_LAN_EXPOSURE === '1'
+  return { project: LAB_PROJECT, workdir: WORK, port }
 }
 
 // Pure check of one container's `docker inspect` document (unit-testable with
@@ -228,7 +221,6 @@ export function checkContainer(name: string, c: Inspect | null, spec: ContainerS
   const published = Object.entries(c?.NetworkSettings?.Ports ?? {}).filter(([, b]) => b && b.length > 0)
   for (const [cport, bindings] of published) {
     for (const b of bindings ?? []) {
-      if (spec.acceptLanExposure && (b.HostIp === '0.0.0.0' || b.HostIp === '::')) continue
       assert.equal(b.HostIp, '127.0.0.1', `${name} ${cport} is published on ${b.HostIp || 'all interfaces'}:${b.HostPort} (must be 127.0.0.1 only; see README "Network exposure")`)
     }
   }
@@ -254,7 +246,7 @@ export function assertContainers() {
 
 // Runtime proof that the lab ports are not reachable through any non-loopback
 // host address (LAN, VPN, ...). Any successful TCP connect fails the run.
-export async function assertNotReachableExternally(ports = [API_PORT, DB_PORT], accept = lanExposureAccepted()) {
+export async function assertNotReachableExternally(ports = [API_PORT, DB_PORT]) {
   const addrs = Object.values(networkInterfaces()).flat()
     .filter((a): a is NonNullable<typeof a> => !!a && !a.internal && (a.family === 'IPv4' || !a.address.startsWith('fe80')))
     .map((a) => a.address)
@@ -265,10 +257,6 @@ export async function assertNotReachableExternally(ports = [API_PORT, DB_PORT], 
     sock.once('timeout', () => { sock.destroy(); resolve() })
     sock.once('error', () => resolve())
   }))))
-  if (reachable.length > 0 && accept) {
-    console.warn(`security-lab: WARNING lab ports reachable via ${reachable.join(', ')} (REGLI_SECURITY_LAB_ACCEPT_LAN_EXPOSURE=1)`)
-    return addrs
-  }
   assert.deepEqual(reachable, [], `lab ports reachable through non-loopback addresses: ${reachable.join(', ')} (see README "Network exposure")`)
   return addrs
 }

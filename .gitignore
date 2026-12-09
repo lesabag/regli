@@ -29,3 +29,7 @@ dist-ssr
 *.sw?
 supabase/.temp/
 video/
+
+# Python bytecode
+__pycache__/
+*.pyc

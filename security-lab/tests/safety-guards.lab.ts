@@ -63,7 +63,7 @@ test('Security lab safety guards fail closed', async (t) => {
   const db = `supabase_db_${LAB_PROJECT}`
   const kong = `supabase_kong_${LAB_PROJECT}`
   const rest = `supabase_rest_${LAB_PROJECT}`
-  const strict = (name: string): ContainerSpec => ({ ...labContainerSpec(name), acceptLanExposure: false })
+  const strict = (name: string): ContainerSpec => labContainerSpec(name)
 
   await t.test('control: compliant copies of the real lab containers pass', () => {
     for (const n of LAB_CONTAINERS) checkContainer(n, compliant(realDoc(n)), strict(n))
@@ -126,9 +126,9 @@ test('Security lab safety guards fail closed', async (t) => {
     const wide = await listen('0.0.0.0')
     const local = await listen('127.0.0.1')
     try {
-      const addrs = await assertNotReachableExternally([String(local.port)], false)
+      const addrs = await assertNotReachableExternally([String(local.port)])
       assert.ok(addrs.length > 0, 'host has no non-loopback address; detector cannot be exercised')
-      await assert.rejects(assertNotReachableExternally([String(wide.port)], false), /reachable through non-loopback/)
+      await assert.rejects(assertNotReachableExternally([String(wide.port)]), /reachable through non-loopback/)
     } finally {
       wide.server.close(); local.server.close()
     }
