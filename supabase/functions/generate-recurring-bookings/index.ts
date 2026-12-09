@@ -1,6 +1,7 @@
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.100.0'
 import Stripe from 'https://esm.sh/stripe@17.5.0?target=denonext'
+import { describeCaller, edgeAuthDepsFromEnv, resolveEdgeCaller } from '../_shared/edgeAuth.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -218,6 +219,19 @@ serve(async (req: Request) => {
       return jsonResponse(500, { ok: false, error: 'Server misconfigured', _v: FUNCTION_VERSION })
     }
 
+    // Authorize before any database or Stripe access. Internal callers (scheduled
+    // generation) may run the full batch; signed-in users may only materialize a single
+    // series they own.
+    const authDeps = edgeAuthDepsFromEnv((name) => Deno.env.get(name))
+    if (!authDeps) {
+      return jsonResponse(500, { ok: false, error: 'Server misconfigured', _v: FUNCTION_VERSION })
+    }
+    const caller = await resolveEdgeCaller(req, authDeps)
+    if (caller.kind === 'anonymous') {
+      console.warn('[generate-recurring-bookings] rejected unauthenticated caller', describeCaller(caller))
+      return jsonResponse(401, { ok: false, error: 'Unauthorized', _v: FUNCTION_VERSION })
+    }
+
     const supabase = createClient(supabaseUrl, serviceRoleKey)
     const stripe = new Stripe(stripeKey, { apiVersion: '2024-12-18.acacia' })
     const now = new Date()
@@ -240,6 +254,11 @@ serve(async (req: Request) => {
           _v: FUNCTION_VERSION,
         })
       }
+    }
+
+    if (caller.kind === 'user' && !targetRecurringBookingId) {
+      console.warn('[generate-recurring-bookings] batch generation denied for user caller', describeCaller(caller))
+      return jsonResponse(403, { ok: false, error: 'Forbidden', _v: FUNCTION_VERSION })
     }
 
     let recurringQuery = supabase
@@ -268,6 +287,9 @@ serve(async (req: Request) => {
     if (targetRecurringBookingId) {
       recurringQuery = recurringQuery.eq('id', targetRecurringBookingId)
     }
+    if (caller.kind === 'user') {
+      recurringQuery = recurringQuery.eq('client_id', caller.userId)
+    }
 
     const { data: recurringRows, error: recurringError } = await recurringQuery
 
@@ -277,6 +299,14 @@ serve(async (req: Request) => {
     }
 
     const recurringBookings = (recurringRows ?? []) as RecurringBookingRow[]
+    console.log('[generate-recurring-bookings] authorized', {
+      ...describeCaller(caller),
+      recurringBookingId: targetRecurringBookingId,
+      matchedSeries: recurringBookings.length,
+    })
+    if (caller.kind === 'user' && recurringBookings.length === 0) {
+      return jsonResponse(404, { ok: false, error: 'recurring booking not found', _v: FUNCTION_VERSION })
+    }
     if (recurringBookings.length === 0) {
       return jsonResponse(200, {
         ok: true,

@@ -121,6 +121,8 @@ REGLI_SECURITY_LAB=1 REGLI_SECURITY_LAB_MODE=after npm run test:security-lab
 | `safety-guards.lab.ts` | C1-C10 container identity/port-binding tampers (tampered inspect documents, decoy containers), N1 reachability detector, E1-E8 environment/mode/link/nonce/permissions/config tampers; each must refuse before any test runs |
 | `c0-dispatch-authz.lab.ts` | C0: SQL role-switch matrix of the 5 dispatch RPCs; cron 33 command; `active_dispatch_offers` through PostgREST (anon, other walker, client, walker-app queries, service_role, writes); RPC hijack; legitimate accept/decline/recovery/advance/log flows; post-migration structure |
 | `c0-migration-atomicity.lab.ts` | C0 X1 late failure, X2 drifted-view precondition, X3 lock timeout; fingerprint byte-identical after each |
+| `c0-edge-auth.lab.ts` | C0 `edgeAuth.ts` against the real GoTrue: E1-E11 (valid/forged/expired/alg=none/tampered service_role, anon, user, signed-out user) and the raw probe-response check |
+| `c0-edge-e2e.lab.ts` | C0 real `run-scheduled-dispatch` -> `start-dispatch` handlers (in-process, lab passthrough) with a synthetic eligible provider: cron JWT path dispatches, rerun idempotent, unauthenticated/forged/user callers rejected |
 | `regression-invariants.lab.ts` | R1-R14: migration pinned and transaction-safe; no definer/foreign-trigger/late-trigger bypass (detectors self-tested with canaries); API roles can't disable triggers; wallet privileges; guard definition; guard sees earlier triggers; exact fingerprint delta; isolation |
 
 Each suite compares its executed case IDs and outcomes with
@@ -134,8 +136,9 @@ Each suite compares its executed case IDs and outcomes with
 
 ## Known limitations
 
-- Schema-only baseline: no production data, no Edge Functions, no Stripe. Stripe
-  coverage here is database-level only.
+- Schema-only baseline: no production data and no Stripe. Stripe coverage here is
+  database-level only. Edge Functions are not served by the lab (`edge_runtime` is off).
+  The C0 suites load the real handlers in-process instead (`tests/helpers/edge-harness.ts`).
 - See "Network exposure" below.
 - The live-only `ensure_rls` event trigger isn't part of the dump; its function is.
   It has no effect on these tests.

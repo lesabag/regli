@@ -44,7 +44,9 @@ const DB_PORT = '55322'
 export const HOTFIX_A = '2026120701_security_hotfix_a_privileges.sql'
 
 export type Mode = 'before' | 'after'
-export type Lab = { mode: Mode; anon: string; service: string; nonce: string }
+// jwtSecret is the disposable lab stack's own demo secret (never printed); used only to mint
+// expired/forged tokens for authentication tests against the lab's real Auth server.
+export type Lab = { mode: Mode; anon: string; service: string; nonce: string; jwtSecret: string }
 
 // ---------------------------------------------------------------- processes
 
@@ -274,7 +276,7 @@ function decodeDemoKey(key: string, secret: string, role: string) {
   assert.equal(claims.ref, undefined, `${role} key carries a project ref (hosted key)`)
 }
 
-function readStatus(): { anon: string; service: string } {
+function readStatus(): { anon: string; service: string; jwtSecret: string } {
   const r = labCli(['status', '-o', 'env'])
   assert.equal(r.code, 0, 'supabase status failed for the lab workdir')
   const env: Record<string, string> = {}
@@ -288,7 +290,7 @@ function readStatus(): { anon: string; service: string } {
   assert.ok(env.JWT_SECRET && env.ANON_KEY && env.SERVICE_ROLE_KEY, 'lab status did not return local keys')
   decodeDemoKey(env.ANON_KEY, env.JWT_SECRET, 'anon')
   decodeDemoKey(env.SERVICE_ROLE_KEY, env.JWT_SECRET, 'service_role')
-  return { anon: env.ANON_KEY, service: env.SERVICE_ROLE_KEY }
+  return { anon: env.ANON_KEY, service: env.SERVICE_ROLE_KEY, jwtSecret: env.JWT_SECRET }
 }
 
 function readNonce(): string {
@@ -310,8 +312,8 @@ async function establish(): Promise<Lab> {
   assertWorkdir()
   assertContainers()
   await assertNotReachableExternally()
-  const { anon, service } = readStatus()
-  const lab: Lab = { mode, anon, service, nonce: readNonce() }
+  const { anon, service, jwtSecret } = readStatus()
+  const lab: Lab = { mode, anon, service, jwtSecret, nonce: readNonce() }
   psqlOk(lab, 'select 1;', { write: true }) // nonce over psql
   await assertRestIdentity(lab) // nonce over REST
   assertState(lab, mode)

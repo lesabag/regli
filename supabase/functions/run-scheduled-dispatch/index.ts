@@ -5,6 +5,7 @@ import {
   getEnv,
   jsonResponse,
 } from '../_shared/dispatch.ts'
+import { describeCaller, edgeAuthDepsFromEnv, resolveEdgeCaller } from '../_shared/edgeAuth.ts'
 import {
   groupProviderAvailabilityRows,
   isProviderAvailableAt,
@@ -105,6 +106,20 @@ serve(async (req) => {
   }
 
   try {
+    // Internal job: only the cron contract (verified legacy service_role JWT) or the
+    // runtime service key may run it. Users and anonymous callers never can.
+    const authDeps = edgeAuthDepsFromEnv((name) => Deno.env.get(name))
+    if (!authDeps) {
+      return jsonResponse(500, { ok: false, error: 'Server misconfigured' }, corsHeaders)
+    }
+    const caller = await resolveEdgeCaller(req, authDeps)
+    if (caller.kind !== 'internal') {
+      console.warn('[run-scheduled-dispatch] rejected non-internal caller', describeCaller(caller))
+      return caller.kind === 'anonymous'
+        ? jsonResponse(401, { ok: false, error: 'Unauthorized' }, corsHeaders)
+        : jsonResponse(403, { ok: false, error: 'Forbidden' }, corsHeaders)
+    }
+
     const supabase = createAdminClient()
 
     const now = new Date()

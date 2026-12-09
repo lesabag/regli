@@ -9,6 +9,7 @@ import {
 } from '../_shared/dispatch.ts'
 import { rankDispatchCandidatesByFinalScore, computeAttributeScore, evaluateDogSizeCompatibility } from '../_shared/dispatchRanking.ts'
 import { buildRankedDispatchCandidates } from '../_shared/dispatchRankingFlow.ts'
+import { describeCaller, edgeAuthDepsFromEnv, evaluateUserStartDispatch, resolveEdgeCaller } from '../_shared/edgeAuth.ts'
 import { evaluatePricingEligibility, type ProviderPricingPreferenceRow } from '../_shared/pricingEligibility.ts'
 import { loadSelectedDogSizesForRequest, mergeSelectedDogSizesIntoClientAttributes } from '../_shared/requestDogSizes.ts'
 import {
@@ -250,12 +251,26 @@ serve(async (req) => {
       return jsonResponse(405, { ok: false, error: 'Method not allowed' }, corsHeaders)
     }
 
+    const authDeps = edgeAuthDepsFromEnv((name) => Deno.env.get(name))
+    if (!authDeps) {
+      return jsonResponse(500, { ok: false, error: 'Server misconfigured' }, corsHeaders)
+    }
+    const caller = await resolveEdgeCaller(req, authDeps)
+    if (caller.kind === 'anonymous') {
+      console.warn('[start-dispatch] rejected unauthenticated caller', describeCaller(caller))
+      return jsonResponse(401, { ok: false, error: 'Unauthorized' }, corsHeaders)
+    }
+    const isInternalCaller = caller.kind === 'internal'
+
     const body = (await req.json()) as StartDispatchBody
     const requestId = String(body.requestId ?? '').trim()
     const timeoutSeconds = normalizeTimeoutSeconds(body.timeoutSeconds, 20)
-    let rankedCandidates = sanitizeCandidates(body.rankedCandidates)
-    const resetExisting = body.resetExisting === true
-    const shouldRankServerSide = body.shouldRankServerSide === true
+    // Only internal callers (scheduled dispatch, payment, admin reassignment) may supply
+    // candidates or force a reset. User callers always get server-side ranking and can
+    // never reset an active dispatch.
+    let rankedCandidates = isInternalCaller ? sanitizeCandidates(body.rankedCandidates) : []
+    const resetExisting = isInternalCaller && body.resetExisting === true
+    const shouldRankServerSide = isInternalCaller ? body.shouldRankServerSide === true : true
 
     console.log('[start-dispatch] enter', {
       version: START_DISPATCH_VERSION,
@@ -267,6 +282,7 @@ serve(async (req) => {
         buildCandidateScoreLog(candidate, index + 1)
       ),
       resetExisting,
+      ...describeCaller(caller),
     })
 
     if (!requestId) {
@@ -293,6 +309,33 @@ serve(async (req) => {
 
     if (requestError || !requestRow) {
       return jsonResponse(404, { ok: false, error: 'walk_request not found' }, corsHeaders)
+    }
+
+    if (caller.kind === 'user') {
+      const decision = evaluateUserStartDispatch(requestRow, caller.userId, Date.now(), SCHEDULED_DISPATCH_LEAD_MINUTES)
+      console.log('[start-dispatch] user authorization', {
+        version: START_DISPATCH_VERSION,
+        requestId,
+        userId: caller.userId,
+        allowed: decision.allowed,
+        alreadyActive: decision.allowed ? decision.alreadyActive === true : false,
+        error: decision.allowed ? null : decision.error,
+      })
+      if (!decision.allowed) {
+        return jsonResponse(decision.status, { ok: false, error: decision.error }, corsHeaders)
+      }
+      if (decision.alreadyActive) {
+        // Idempotent for clients: never reset an in-flight dispatch.
+        return jsonResponse(200, {
+          ok: true,
+          alreadyActive: true,
+          requestId,
+          requestState: {
+            dispatch_state: requestRow.dispatch_state ?? null,
+            smart_dispatch_state: requestRow.smart_dispatch_state ?? null,
+          },
+        }, corsHeaders)
+      }
     }
 
     if (requestRow.status !== 'open') {

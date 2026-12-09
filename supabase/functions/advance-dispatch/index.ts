@@ -5,6 +5,7 @@ import {
   jsonResponse,
   normalizeTimeoutSeconds,
 } from '../_shared/dispatch.ts'
+import { describeCaller, edgeAuthDepsFromEnv, evaluateUserOwnsRequest, resolveEdgeCaller } from '../_shared/edgeAuth.ts'
 
 type AdvanceDispatchBody = {
   requestId?: string
@@ -28,15 +29,54 @@ serve(async (req) => {
       return jsonResponse(405, { ok: false, error: 'Method not allowed' }, corsHeaders)
     }
 
+    const authDeps = edgeAuthDepsFromEnv((name) => Deno.env.get(name))
+    if (!authDeps) {
+      return jsonResponse(500, { ok: false, error: 'Server misconfigured' }, corsHeaders)
+    }
+    const caller = await resolveEdgeCaller(req, authDeps)
+    if (caller.kind === 'anonymous') {
+      console.warn('[advance-dispatch] rejected unauthenticated caller', describeCaller(caller))
+      return jsonResponse(401, { ok: false, error: 'Unauthorized' }, corsHeaders)
+    }
+    const isInternalCaller = caller.kind === 'internal'
+
     const body = (await req.json().catch(() => ({}))) as AdvanceDispatchBody
     const requestId = String(body.requestId ?? '').trim()
-    const timeoutSeconds = normalizeTimeoutSeconds(body.timeoutSeconds, 20)
+    // Users only nudge their own request with the default offer timeout; timeout and
+    // batch limit overrides are internal-only.
+    const timeoutSeconds = isInternalCaller ? normalizeTimeoutSeconds(body.timeoutSeconds, 20) : 20
     const limit =
-      typeof body.limit === 'number' && Number.isFinite(body.limit)
+      isInternalCaller && typeof body.limit === 'number' && Number.isFinite(body.limit)
         ? Math.max(1, Math.min(200, Math.floor(body.limit)))
         : 50
 
+    if (!isInternalCaller && !requestId) {
+      console.warn('[advance-dispatch] batch mode denied for user caller', describeCaller(caller))
+      return jsonResponse(403, { ok: false, error: 'Forbidden' }, corsHeaders)
+    }
+
     const supabase = createAdminClient()
+
+    if (caller.kind === 'user') {
+      const { data: ownerRow, error: ownerError } = await supabase
+        .from('walk_requests')
+        .select('id, client_id')
+        .eq('id', requestId)
+        .maybeSingle()
+      const decision = ownerError ? null : evaluateUserOwnsRequest(ownerRow, caller.userId)
+      console.log('[advance-dispatch] user authorization', {
+        requestId,
+        userId: caller.userId,
+        allowed: decision?.allowed ?? false,
+        lookupError: ownerError?.message ?? null,
+      })
+      if (!decision) {
+        return jsonResponse(500, { ok: false, error: 'failed to load walk_request' }, corsHeaders)
+      }
+      if (!decision.allowed) {
+        return jsonResponse(decision.status, { ok: false, error: decision.error }, corsHeaders)
+      }
+    }
 
     if (requestId) {
       console.log('[advance-dispatch] single request advance', {
