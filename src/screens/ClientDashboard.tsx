@@ -64,33 +64,19 @@ import { supabase } from '../services/supabaseClient'
 import { requestAccountDeletion } from '../lib/accountDeletion'
 import type { LegalDocumentType } from '../lib/legalAcceptances'
 import { normalizeSupportedLanguage, type SupportedLanguage } from '../i18n'
-
-function pad(n: number): string {
-  return String(n).padStart(2, '0')
-}
-
-function toLocalDatetimeInputValue(date: Date): string {
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
-    date.getHours(),
-  )}:${pad(date.getMinutes())}`
-}
-
-function parseLocalDateTime(value: string | null | undefined): Date | null {
-  if (!value || typeof value !== 'string') return null
-  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/)
-  if (!match) return null
-  const [, year, month, day, hour, minute, second] = match
-  const dt = new Date(
-    Number(year),
-    Number(month) - 1,
-    Number(day),
-    Number(hour),
-    Number(minute),
-    Number(second || '0'),
-    0,
-  )
-  return Number.isNaN(dt.getTime()) ? null : dt
-}
+import {
+  buildDateWheelOptions,
+  clampScheduledDraft,
+  getLocalTodayKey,
+  getNowPlus15LocalInput,
+  mergeScheduledDraft,
+  pad,
+  parseLocalDateTime,
+  splitScheduledDraft,
+  type WheelOption,
+} from '../utils/scheduleDraft'
+import { ScheduleDateTimeWheels, ScheduleTimeWheels, WheelPickerColumn } from '../components/WheelPickerColumn'
+import { useWheelSettlingGate } from '../hooks/useWheelSettlingGate'
 
 function parseBudgetBelowMinimumError(
   value: string | null | undefined,
@@ -130,10 +116,6 @@ function serializeProviderPricingPreferenceRows(rows: ProviderPricingPreferenceI
   )
 }
 
-function getNowPlus15LocalInput(): string {
-  return toLocalDatetimeInputValue(new Date(Date.now() + 15 * 60 * 1000))
-}
-
 function resolveProviderServiceLabel(params: {
   requestedServiceType?: string | null
   serviceType?: string | null
@@ -154,27 +136,6 @@ function resolveProviderServiceLabel(params: {
 
   const primaryService = typeof params.primaryService === 'string' ? params.primaryService.trim() : ''
   return primaryService || null
-}
-
-function clampScheduledDraft(value: string | null | undefined, minValue?: string): string {
-  const nextValue = value || getNowPlus15LocalInput()
-  const parsedValue = parseLocalDateTime(nextValue)
-  const parsedMin = parseLocalDateTime(minValue || getNowPlus15LocalInput())
-  if (!parsedValue || !parsedMin) return nextValue
-  return parsedValue.getTime() < parsedMin.getTime() ? (minValue || getNowPlus15LocalInput()) : nextValue
-}
-
-function splitScheduledDraft(value: string): { date: string; time: string } {
-  const parsed = parseLocalDateTime(value) || new Date()
-  return {
-    date: `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())}`,
-    time: `${pad(parsed.getHours())}:${pad(parsed.getMinutes())}`,
-  }
-}
-
-function mergeScheduledDraft(datePart: string, timePart: string): string {
-  if (!datePart || !timePart) return ''
-  return `${datePart}T${timePart}`
 }
 
 type ClientBookingBudgetDraft = {
@@ -213,11 +174,6 @@ function mergeClientBookingBudgetDraft(profileId: string, patch: ClientBookingBu
   } catch {
     // noop
   }
-}
-
-function safeScrollTo(el: HTMLElement | null, options: ScrollToOptions): void {
-  if (!el || typeof el.scrollTo !== 'function') return
-  el.scrollTo(options)
 }
 
 function bookingSubjectStorageKey(profileId: string, requestServiceType: string | null): string {
@@ -272,11 +228,6 @@ type ClientSettingsSectionKey =
   | 'preferredProviders'
   | 'legal'
   | 'account'
-type WheelOption = {
-  value: string
-  label: string
-}
-
 const SHEET_DRAG_HANDLE_SELECTOR = '[data-sheet-drag-handle="true"]'
 const SHEET_DRAG_SURFACE_SELECTOR = '[data-sheet-drag-surface="true"]'
 const SHEET_DRAG_INTERACTIVE_SELECTOR = [
@@ -539,35 +490,6 @@ function normalizePhoneForWhatsApp(value: string | null | undefined): string | n
   const normalized = normalizePhoneForLink(value)
   if (!normalized) return null
   return normalized.replace(/[^\d]/g, '')
-}
-
-function buildDateWheelOptions(
-  minValue: string,
-  language: string,
-  t: (key: string) => string,
-): WheelOption[] {
-  const baseDate = parseLocalDateTime(minValue) ?? new Date()
-  const start = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate())
-
-  return Array.from({ length: 14 }, (_, index) => {
-    const nextDate = new Date(start)
-    nextDate.setDate(start.getDate() + index)
-    const value = `${nextDate.getFullYear()}-${pad(nextDate.getMonth() + 1)}-${pad(nextDate.getDate())}`
-
-    let label = nextDate.toLocaleDateString(language === 'he' ? 'he-IL' : 'en-US', {
-      weekday: 'short',
-      day: 'numeric',
-      month: 'short',
-    })
-
-    if (index === 0) {
-      label = `${t('common.today')} · ${label}`
-    } else if (index === 1) {
-      label = `${t('common.tomorrow')} · ${label}`
-    }
-
-    return { value, label }
-  })
 }
 
 function normalizeRepeatDays(days: number[] | null | undefined): number[] {
@@ -3546,10 +3468,16 @@ export default function ClientDashboard({
 
   const scheduleMinValue = getNowPlus15LocalInput()
   const scheduleDraftParts = splitScheduledDraft(clampScheduledDraft(scheduleDraft, scheduleMinValue))
+  // Today / Tomorrow labels are relative to the current calendar date, not the minimum.
+  const scheduleTodayKey = getLocalTodayKey()
   const dateWheelOptions = useMemo(
-    () => buildDateWheelOptions(scheduleMinValue, i18n.resolvedLanguage || 'en', t),
-    [i18n.resolvedLanguage, scheduleMinValue, t],
+    () => buildDateWheelOptions(scheduleMinValue, i18n.resolvedLanguage || 'en', t, scheduleTodayKey),
+    [i18n.resolvedLanguage, scheduleMinValue, scheduleTodayKey, t],
   )
+  // Confirmation stays disabled while any schedule wheel is moving or re-syncing, so the
+  // visible time always equals the accepted draft when the user confirms.
+  const scheduleWheelGate = useWheelSettlingGate()
+  const timePickerWheelGate = useWheelSettlingGate()
   const hourWheelOptions = useMemo<WheelOption[]>(
     () =>
       Array.from({ length: 24 }, (_, hour) => ({
@@ -4509,43 +4437,17 @@ export default function ClientDashboard({
           })}
         </div>
         <div style={repeatTimeInlineWrapStyle}>
-          <div style={repeatWheelHeaderRowStyle}>
-            <div style={scheduleWheelHeaderLabelStyle}>{isRtl ? 'שעה' : 'Hour'}</div>
-            <div style={scheduleWheelHeaderLabelStyle}>{isRtl ? 'דקות' : 'Minute'}</div>
-          </div>
-          <div style={scheduleWheelWrapStyle}>
-            <div style={scheduleWheelHighlightStyle} />
-            <div style={repeatWheelColumnsStyle}>
-              <WheelPickerColumn
-                options={hourWheelOptions}
-                value={repeatStartTime.slice(0, 2)}
-                onChange={(nextHour) => {
-                  const nextTime = `${nextHour}:${repeatStartTime.slice(3, 5)}`
-                  setRepeatStartTime(nextTime)
-                  updateScheduledDraftFromWheel(
-                    repeatScheduleParts.date,
-                    nextHour,
-                    repeatStartTime.slice(3, 5),
-                  )
-                }}
-                variant="schedule"
-              />
-              <WheelPickerColumn
-                options={minuteWheelOptions}
-                value={repeatStartTime.slice(3, 5)}
-                onChange={(nextMinute) => {
-                  const nextTime = `${repeatStartTime.slice(0, 2)}:${nextMinute}`
-                  setRepeatStartTime(nextTime)
-                  updateScheduledDraftFromWheel(
-                    repeatScheduleParts.date,
-                    repeatStartTime.slice(0, 2),
-                    nextMinute,
-                  )
-                }}
-                variant="schedule"
-              />
-            </div>
-          </div>
+          <ScheduleTimeWheels
+            labels={{ hour: isRtl ? 'שעה' : 'Hour', minute: isRtl ? 'דקות' : 'Minute' }}
+            hourOptions={hourWheelOptions}
+            minuteOptions={minuteWheelOptions}
+            value={{ hour: repeatStartTime.slice(0, 2), minute: repeatStartTime.slice(3, 5) }}
+            onChange={({ hour, minute }) => {
+              setRepeatStartTime(`${hour}:${minute}`)
+              updateScheduledDraftFromWheel(repeatScheduleParts.date, hour, minute)
+            }}
+            onSettlingChange={(column, settling) => scheduleWheelGate.reportSettling(`repeat-${column}`, settling)}
+          />
           <div style={repeatTimeInlineSummaryStyle}>
             {repeatScheduleSummary}
           </div>
@@ -5377,53 +5279,24 @@ export default function ClientDashboard({
                               : `at ${scheduleDraftParts.time.slice(0, 2)}:${scheduleDraftParts.time.slice(3, 5)}`}
                           </div>
                         </div>
-                        <div style={scheduleWheelHeaderRowStyle}>
-                          <div style={scheduleWheelHeaderLabelStyle}>{isRtl ? 'תאריך' : 'Date'}</div>
-                          <div style={scheduleWheelHeaderLabelStyle}>{isRtl ? 'שעה' : 'Hour'}</div>
-                          <div style={scheduleWheelHeaderLabelStyle}>{isRtl ? 'דקות' : 'Minute'}</div>
-                        </div>
-                        <div style={scheduleWheelWrapStyle}>
-                          <div style={scheduleWheelHighlightStyle} />
-                          <div style={scheduleWheelColumnsStyle}>
-                            <WheelPickerColumn
-                              options={dateWheelOptions}
-                              value={scheduleDraftParts.date}
-                              onChange={(nextDate) =>
-                                updateScheduledDraftFromWheel(
-                                  nextDate,
-                                  scheduleDraftParts.time.slice(0, 2),
-                                  scheduleDraftParts.time.slice(3, 5),
-                                )
-                              }
-                              isWide
-                              variant="schedule"
-                            />
-                            <WheelPickerColumn
-                              options={hourWheelOptions}
-                              value={scheduleDraftParts.time.slice(0, 2)}
-                              onChange={(nextHour) =>
-                                updateScheduledDraftFromWheel(
-                                  scheduleDraftParts.date,
-                                  nextHour,
-                                  scheduleDraftParts.time.slice(3, 5),
-                                )
-                              }
-                              variant="schedule"
-                            />
-                            <WheelPickerColumn
-                              options={minuteWheelOptions}
-                              value={scheduleDraftParts.time.slice(3, 5)}
-                              onChange={(nextMinute) =>
-                                updateScheduledDraftFromWheel(
-                                  scheduleDraftParts.date,
-                                  scheduleDraftParts.time.slice(0, 2),
-                                  nextMinute,
-                                )
-                              }
-                              variant="schedule"
-                            />
-                          </div>
-                        </div>
+                        <ScheduleDateTimeWheels
+                          isRtl={isRtl}
+                          labels={{
+                            date: isRtl ? 'תאריך' : 'Date',
+                            hour: isRtl ? 'שעה' : 'Hour',
+                            minute: isRtl ? 'דקות' : 'Minute',
+                          }}
+                          dateOptions={dateWheelOptions}
+                          hourOptions={hourWheelOptions}
+                          minuteOptions={minuteWheelOptions}
+                          value={{
+                            date: scheduleDraftParts.date,
+                            hour: scheduleDraftParts.time.slice(0, 2),
+                            minute: scheduleDraftParts.time.slice(3, 5),
+                          }}
+                          onChange={({ date, hour, minute }) => updateScheduledDraftFromWheel(date, hour, minute)}
+                          onSettlingChange={(column, settling) => scheduleWheelGate.reportSettling(`later-${column}`, settling)}
+                        />
                       </div>
                     </div>
                   </div>
@@ -5455,17 +5328,19 @@ export default function ClientDashboard({
                 // 'later' mode also requires an actual wheel change before the
                 // CTA is enabled — opening the sheet or accepting the default
                 // preselect alone must not submit.
+                // Both modes also wait until every wheel has settled on the accepted value
+                // (no drag, momentum, snap-back or re-sync in progress).
                 const scheduleCtaDisabled =
-                  scheduleMode === 'repeat'
+                  (scheduleMode === 'repeat'
                     ? !canSubmitRecurringBooking
-                    : !canSubmitBooking || !hasUserModifiedSchedule
+                    : !canSubmitBooking || !hasUserModifiedSchedule) || scheduleWheelGate.isSettling
                 const scheduleCtaLoading = scheduleMode === 'repeat' && recurringLoading
                 return (
                   <button
                     type="button"
                     data-control="schedule-cta"
                     onClick={() => {
-                      if (scheduleCtaDisabled || scheduleCtaLoading) return
+                      if (scheduleCtaDisabled || scheduleCtaLoading || scheduleWheelGate.isSettlingNow()) return
                       const canSubmitCurrentMode = scheduleMode === 'repeat' ? canSubmitRecurringBooking : canSubmitBooking
                       if (!canSubmitCurrentMode) {
                         console.log('[ClientDashboard] schedule CTA blocked by validation', {
@@ -5619,11 +5494,13 @@ export default function ClientDashboard({
                     options={timePickerHourOptions}
                   value={timePickerHour12}
                   onChange={setTimePickerHour12}
+                  onSettlingChange={(settling) => timePickerWheelGate.reportSettling('hour', settling)}
                 />
                   <WheelPickerColumn
                     options={minuteWheelOptions}
                     value={timePickerMinute}
                     onChange={setTimePickerMinute}
+                    onSettlingChange={(settling) => timePickerWheelGate.reportSettling('minute', settling)}
                   />
                 </div>
               </div>
@@ -5655,7 +5532,11 @@ export default function ClientDashboard({
               </button>
               <button
                 type="button"
-                onClick={handleRecurringTimePickerDone}
+                onClick={() => {
+                  if (timePickerWheelGate.isSettling || timePickerWheelGate.isSettlingNow()) return
+                  handleRecurringTimePickerDone()
+                }}
+                disabled={timePickerWheelGate.isSettling}
                 style={timePickerPrimaryButtonStyle}
               >
                 {isRtl ? 'סיום' : 'Done'}
@@ -6896,102 +6777,6 @@ function SettingsCollapsibleSection({
       </button>
       {open ? <div style={settingsSectionBodyStyle}>{children}</div> : null}
     </section>
-  )
-}
-
-function WheelPickerColumn({
-  options,
-  value,
-  onChange,
-  isWide = false,
-  variant = 'default',
-}: {
-  options: WheelOption[]
-  value: string
-  onChange: (value: string) => void
-  isWide?: boolean
-  variant?: 'default' | 'schedule'
-}) {
-  const scrollRef = useRef<HTMLDivElement>(null)
-  const rowHeight = variant === 'schedule' ? SCHEDULE_WHEEL_ROW_HEIGHT : WHEEL_ROW_HEIGHT
-  const scrollTimeoutRef = useRef<number | null>(null)
-  const selectedIndex = Math.max(
-    0,
-    options.findIndex((option) => option.value === value),
-  )
-
-  useEffect(() => {
-    const node = scrollRef.current
-    if (!node) return
-    const targetTop = selectedIndex * rowHeight
-    if (Math.abs(node.scrollTop - targetTop) > 2) {
-      safeScrollTo(node, { top: targetTop, behavior: 'smooth' })
-    }
-  }, [rowHeight, selectedIndex])
-
-  useEffect(() => {
-    return () => {
-      if (scrollTimeoutRef.current != null) {
-        window.clearTimeout(scrollTimeoutRef.current)
-      }
-    }
-  }, [])
-
-  return (
-    <div
-      ref={scrollRef}
-      style={{
-        ...wheelPickerColumnStyle,
-        ...(isWide ? wheelPickerColumnWideStyle : null),
-      }}
-      onScroll={() => {
-        if (scrollTimeoutRef.current != null) {
-          window.clearTimeout(scrollTimeoutRef.current)
-        }
-
-        const scrollEl = scrollRef.current
-        if (!scrollEl) return
-        const nextTop = scrollEl.scrollTop
-        scrollTimeoutRef.current = window.setTimeout(() => {
-          const nextIndex = Math.max(
-            0,
-            Math.min(options.length - 1, Math.round(nextTop / rowHeight)),
-          )
-          const nextValue = options[nextIndex]?.value
-          if (nextValue && nextValue !== value) {
-            onChange(nextValue)
-          }
-          safeScrollTo(scrollRef.current, {
-            top: nextIndex * rowHeight,
-            behavior: 'smooth',
-          })
-        }, 70)
-      }}
-    >
-      <div style={{ ...wheelPickerSpacerStyle, height: rowHeight * 2 }} />
-      {options.map((option, index) => {
-        const distance = Math.abs(index - selectedIndex)
-        return (
-          <button
-            key={option.value}
-            type="button"
-            onClick={() => onChange(option.value)}
-            style={{
-              ...wheelPickerOptionStyle,
-              ...(variant === 'schedule' ? scheduleWheelPickerOptionStyle : null),
-              height: rowHeight,
-              opacity: distance === 0 ? 1 : distance === 1 ? 0.72 : distance === 2 ? 0.42 : 0.22,
-              transform: distance === 0 ? 'scale(1)' : variant === 'schedule' ? 'scale(0.94)' : 'scale(0.96)',
-              fontWeight: distance === 0 ? 900 : 700,
-              color: distance === 0 ? '#0F172A' : '#64748B',
-            }}
-          >
-            {option.label}
-          </button>
-        )
-      })}
-      <div style={{ ...wheelPickerSpacerStyle, height: rowHeight * 2 }} />
-    </div>
   )
 }
 
@@ -8583,6 +8368,8 @@ const timePickerWheelShellStyle: React.CSSProperties = {
 const timePickerWheelColumnsStyle: React.CSSProperties = {
   display: 'grid',
   gridTemplateColumns: '1fr 1fr',
+  // Hour | Minute: always left-to-right so the time reads "HH:mm" in Hebrew too.
+  direction: 'ltr',
   gap: 8,
   height: 156,
 }
@@ -10895,8 +10682,6 @@ const scheduleCompactCardStyle: React.CSSProperties = {
   boxShadow: '0 14px 28px rgba(15, 23, 42, 0.06)',
 }
 
-const WHEEL_ROW_HEIGHT = 24
-const SCHEDULE_WHEEL_ROW_HEIGHT = 44
 
 const scheduleLaterSummaryStyle: React.CSSProperties = {
   display: 'grid',
@@ -10921,63 +10706,6 @@ const scheduleLaterSummaryHelperStyle: React.CSSProperties = {
   color: '#2563EB',
 }
 
-const scheduleWheelHeaderRowStyle: React.CSSProperties = {
-  display: 'grid',
-  gridTemplateColumns: '1.8fr 0.8fr 0.8fr',
-  gap: 10,
-  marginBottom: 10,
-  paddingInline: 8,
-}
-
-const scheduleWheelHeaderLabelStyle: React.CSSProperties = {
-  fontSize: 11.5,
-  lineHeight: 1.2,
-  fontWeight: 800,
-  color: '#64748B',
-  textAlign: 'center',
-}
-
-const scheduleWheelWrapStyle: React.CSSProperties = {
-  position: 'relative',
-  height: SCHEDULE_WHEEL_ROW_HEIGHT * 5,
-  borderRadius: 24,
-  background: 'linear-gradient(180deg, #F8FAFC 0%, #FFFFFF 100%)',
-  border: '1px solid rgba(226, 232, 240, 0.95)',
-  overflow: 'hidden',
-}
-
-const scheduleWheelColumnsStyle: React.CSSProperties = {
-  display: 'grid',
-  gridTemplateColumns: '1.8fr 0.8fr 0.8fr',
-  gap: 10,
-  height: '100%',
-  padding: '0 8px',
-}
-
-const repeatWheelHeaderRowStyle: React.CSSProperties = {
-  ...scheduleWheelHeaderRowStyle,
-  gridTemplateColumns: '1fr 1fr',
-}
-
-const repeatWheelColumnsStyle: React.CSSProperties = {
-  ...scheduleWheelColumnsStyle,
-  gridTemplateColumns: '1fr 1fr',
-}
-
-const scheduleWheelHighlightStyle: React.CSSProperties = {
-  position: 'absolute',
-  left: 8,
-  right: 8,
-  top: '50%',
-  height: SCHEDULE_WHEEL_ROW_HEIGHT,
-  transform: 'translateY(-50%)',
-  borderRadius: 18,
-  background: 'linear-gradient(180deg, rgba(37, 99, 235, 0.1) 0%, rgba(59, 130, 246, 0.14) 100%)',
-  border: '1px solid rgba(96, 165, 250, 0.34)',
-  boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.9), 0 10px 24px rgba(59, 130, 246, 0.12)',
-  pointerEvents: 'none',
-}
-
 const scheduleInlineCaptionStyle: React.CSSProperties = {
   fontSize: 12,
   lineHeight: 1.2,
@@ -10997,48 +10725,6 @@ const scheduleInlineWarningStyle: React.CSSProperties = {
 
 const scheduleSheetFooterStyle: React.CSSProperties = {
   paddingTop: 2,
-}
-
-const wheelPickerColumnStyle: React.CSSProperties = {
-  position: 'relative',
-  height: '100%',
-  overflowY: 'auto',
-  scrollbarWidth: 'none',
-  msOverflowStyle: 'none',
-  WebkitOverflowScrolling: 'touch',
-  scrollSnapType: 'y mandatory',
-}
-
-const wheelPickerColumnWideStyle: React.CSSProperties = {
-  paddingInline: 4,
-}
-
-const wheelPickerSpacerStyle: React.CSSProperties = {
-  height: WHEEL_ROW_HEIGHT * 2,
-  flexShrink: 0,
-}
-
-const wheelPickerOptionStyle: React.CSSProperties = {
-  width: '100%',
-  height: WHEEL_ROW_HEIGHT,
-  border: 'none',
-  background: 'transparent',
-  padding: '0 8px',
-  fontSize: 14,
-  lineHeight: 1,
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-  transition: 'opacity 120ms ease, transform 120ms ease, color 120ms ease',
-  scrollSnapAlign: 'center',
-  whiteSpace: 'nowrap',
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-}
-
-const scheduleWheelPickerOptionStyle: React.CSSProperties = {
-  padding: '0 12px',
-  fontSize: 17,
-  letterSpacing: '-0.02em',
 }
 
 const repeatTimeInlineWrapStyle: React.CSSProperties = {

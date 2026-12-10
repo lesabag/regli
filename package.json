@@ -9,6 +9,7 @@
     "test": "node --test --experimental-strip-types tests/**/*.test.ts",
     "test:push": "node --test --experimental-strip-types tests/push-notifications-copy.test.ts tests/push-notifications-delivery.test.ts",
     "test:booking-smoke": "node --test --experimental-strip-types tests/booking-dispatch-smoke.test.ts",
+    "test:wheel-picker": "node --test --test-concurrency=1 --experimental-strip-types tests/browser/schedule-wheel-picker.browser.ts",
     "test:security-lab": "node --test --test-concurrency=1 --experimental-strip-types security-lab/tests/*.lab.ts",
     "lint": "eslint .",
     "preview": "vite preview",
