@@ -9,10 +9,12 @@ import {
   useMapEvents,
 } from 'react-leaflet'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useTranslation } from 'react-i18next'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import type { GpsQuality, ProximityLevel } from '../hooks/useJobTracking'
 import { getAvatarInitials, resolveAvatarImageUrl } from '../utils/avatarImage'
+import { CARTO_ATTRIBUTION, CARTO_MAX_ZOOM, CARTO_SUBDOMAINS, getCartoTileUrl } from '../utils/cartoBasemap'
 
 interface NearbyWalkerMarker {
   id: string
@@ -341,6 +343,46 @@ function injectMarkerStyles() {
   style.textContent = `
     .leaflet-marker-icon {
       overflow: visible !important;
+    }
+
+    /* Keep the OpenStreetMap / CARTO attribution fully visible: lift the bottom controls
+       above the overlaying bottom sheet (inset set by the screen) and wrap instead of
+       overflowing on narrow screens. The credits are always rendered LTR so RTL pages
+       do not reorder them. */
+    .regli-map-shell .leaflet-bottom {
+      bottom: var(--regli-map-bottom-inset, 0px);
+    }
+
+    .regli-map-shell .leaflet-control-attribution {
+      max-width: calc(100vw - 16px);
+      box-sizing: border-box;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      font-size: 10px;
+      line-height: 1.35;
+      direction: ltr;
+      unicode-bidi: isolate;
+      text-align: left;
+      border-top-left-radius: 6px;
+    }
+
+    .regli-map-unavailable {
+      position: absolute;
+      left: 50%;
+      bottom: calc(var(--regli-map-bottom-inset, 0px) + 30px);
+      transform: translateX(-50%);
+      z-index: 1001;
+      max-width: calc(100% - 32px);
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.9);
+      color: #475569;
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 1.3;
+      text-align: center;
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.12);
+      pointer-events: none;
     }
 
     .searching-map-mode {
@@ -1027,9 +1069,8 @@ export default function MapView({
     : 'walker-none'
   const isSearchingMapMode = isSearching && !walkerLocation
   const [selectedNearbyWalkerId, setSelectedNearbyWalkerId] = useState<string | null>(null)
-  const tileUrl = isSearchingMapMode
-    ? 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png'
-    : 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png'
+  const tileUrl = getCartoTileUrl(isSearchingMapMode ? 'voyager' : 'light_all')
+  const { t } = useTranslation()
 
   const selectedNearbyWalker = useMemo(
     () => filteredNearbyWalkers.find((item) => item.id === selectedNearbyWalkerId) ?? null,
@@ -1044,7 +1085,7 @@ export default function MapView({
   }, [filteredNearbyWalkers, selectedNearbyWalkerId])
 
   return (
-    <div style={mapShellStyle}>
+    <div style={mapShellStyle} className="regli-map-shell">
       <MapContainer
         center={userLocation}
         zoom={CLIENT_IDLE_CAMERA_ZOOM}
@@ -1052,12 +1093,14 @@ export default function MapView({
         style={mapContainerStyle}
         className={isSearchingMapMode ? 'searching-map-mode' : undefined}
       >
-        <TileLayer
-          url={tileUrl}
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/">CARTO</a>'
-          maxZoom={20}
-          subdomains="abcd"
-        />
+        {tileUrl ? (
+          <TileLayer
+            url={tileUrl}
+            attribution={CARTO_ATTRIBUTION}
+            maxZoom={CARTO_MAX_ZOOM}
+            subdomains={CARTO_SUBDOMAINS}
+          />
+        ) : null}
 
         <FitAndFollow
           userLocation={userLocation}
@@ -1157,6 +1200,11 @@ export default function MapView({
           </>
         )}
       </MapContainer>
+      {tileUrl ? null : (
+        <div className="regli-map-unavailable" role="status">
+          {t('map.unavailable')}
+        </div>
+      )}
     </div>
   )
 }

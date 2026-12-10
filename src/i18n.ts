@@ -483,6 +483,9 @@ const resources = {
         city: 'City',
         confirm: 'Confirm address',
       },
+      map: {
+        unavailable: 'Map temporarily unavailable',
+      },
     },
   },
   he: {
@@ -939,6 +942,9 @@ const resources = {
         houseNumber: 'מס׳',
         city: 'עיר',
         confirm: 'אישור כתובת',
+      },
+      map: {
+        unavailable: 'המפה אינה זמינה כרגע',
       },
     },
   },

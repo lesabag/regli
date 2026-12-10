@@ -11,6 +11,7 @@ import GroupedHistory from '../components/GroupedHistory'
 import type { HistoryItem } from '../components/GroupedHistory'
 import type { GpsQuality } from '../hooks/useJobTracking'
 import { useClientFlow } from '../hooks/useClientFlow'
+import { useMapSheetInset } from '../hooks/useMapSheetInset'
 import { useProfilePhoto } from '../hooks/useProfilePhoto'
 import { useNearbyWalkers } from '../hooks/useNearbyWalkers'
 import CardSetupForm from '../components/CardSetupForm'
@@ -801,6 +802,7 @@ export default function ClientDashboard({
   const [isDraggingSheet, setIsDraggingSheet] = useState(false)
   const sheetDragRef = useRef<{ startY: number; startSnap: SheetSnap; lastDelta: number } | null>(null)
   const sheetRef = useRef<HTMLDivElement>(null)
+  const mapAreaRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (!paymentSheetOpen) return
@@ -3623,6 +3625,9 @@ export default function ClientDashboard({
   }, [appViewportHeight, sheetSnap])
 
 
+  // Keep the map attribution and map notices visible above the overlaying bottom sheet.
+  useMapSheetInset(mapAreaRef, sheetRef)
+
   const resetSheetDragState = useCallback(() => {
     sheetDragRef.current = null
     const el = sheetRef.current
@@ -4989,7 +4994,7 @@ export default function ClientDashboard({
 
       </div>
 
-      <div style={{ ...mapContainerBaseStyle, ...currentMapStyle }}>
+      <div ref={mapAreaRef} style={{ ...mapContainerBaseStyle, ...currentMapStyle }}>
         {mapMounted ? (
           <MapView
             userLocation={mapUserLocation}
