@@ -1,0 +1,35 @@
+api role bypassrls/super | none
+api role privileged membership | none
+overlap fn | postgres secdef=true lang=sql cfg=search_path=public src_md5=c584b01a526fbe42feac1212193a0ae0
+overlap fn acl | {postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}
+overlap fn execute anon | false
+overlap fn execute authenticated | true
+overlap fn execute public | false
+overlap fn execute service_role | true
+overlap fn overloads | 1
+view column grants | 0
+view def md5 | 06a3e4411fea65691d7a5b0066eeda3c
+view dependents | 0
+view effective anon | none
+view effective authenticated | none
+view effective public | none
+view effective service_role | DELETE,INSERT,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE
+view owner/kind | postgres/v
+view relacl | {postgres=arwdDxtm/postgres,service_role=arwdDxtm/postgres}
+view reloptions | security_invoker=true
+walk_requests policies applying to anon | 0
+walk_requests policy Admins can manage all walk requests | authenticated DELETE PERMISSIVE expr_md5=4ca46077787eba5fc57ee1de8f83e663
+walk_requests policy Admins can update all walk requests | authenticated UPDATE PERMISSIVE expr_md5=7699366615445423e1ae7edd16a4437c
+walk_requests policy Clients can cancel their own jobs | authenticated UPDATE PERMISSIVE expr_md5=4137ed32b5fb70b40e3910d57424de3c
+walk_requests policy Clients can insert their own walk requests | authenticated INSERT PERMISSIVE expr_md5=3a1a771b68820d964e82c20563842f49
+walk_requests policy Clients can view their own walk requests | authenticated SELECT PERMISSIVE expr_md5=06de6438c51fb18518e46b1e26e3b8d4
+walk_requests policy Walkers can release their own accepted jobs | authenticated UPDATE PERMISSIVE expr_md5=96e13b1a5b82410531612a5fdd6fce3a
+walk_requests policy Walkers can update walk requests | authenticated UPDATE PERMISSIVE expr_md5=d96b09ac3c945c55f5b772420f196485
+walk_requests policy wr_admin_all | authenticated ALL PERMISSIVE expr_md5=7699366615445423e1ae7edd16a4437c
+walk_requests policy wr_admin_select | authenticated SELECT PERMISSIVE expr_md5=4ca46077787eba5fc57ee1de8f83e663
+walk_requests policy wr_client_select | authenticated SELECT PERMISSIVE expr_md5=4d8b1a17f60bb4e47992a12ea4206062
+walk_requests policy wr_client_update | authenticated UPDATE PERMISSIVE expr_md5=464a4f3385a185e6f9afc99fb4e86a02
+walk_requests policy wr_walker_dispatch_offer_select | authenticated SELECT PERMISSIVE expr_md5=2865f88b5b0e748b84c8cbbde52b7464
+walk_requests policy wr_walker_select | authenticated SELECT PERMISSIVE expr_md5=2eaad690cfc1ae43a72c976255fc68aa
+walk_requests policy wr_walker_update | authenticated UPDATE PERMISSIVE expr_md5=ea2c63dde593a6ccc48165154b823028
+walk_requests rls/force | true/true

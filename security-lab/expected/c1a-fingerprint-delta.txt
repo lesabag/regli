@@ -1,0 +1,14 @@
+- fn find_client_booking_overlaps(uuid,timestamp with time zone,integer) | secdef=true owner=postgres cfg=search_path=public anon=true auth=true svc=true md5=c584b01a526fbe42feac1212193a0ae0
++ fn find_client_booking_overlaps(uuid,timestamp with time zone,integer) | secdef=true owner=postgres cfg=search_path=public anon=false auth=true svc=true md5=c584b01a526fbe42feac1212193a0ae0
+- policy walk_requests wr_client_select | PERMISSIVE SELECT roles=public using=(client_id = auth.uid()) check=-
+- policy walk_requests wr_client_update | PERMISSIVE UPDATE roles=public using=(client_id = auth.uid()) check=(client_id = auth.uid())
+- policy walk_requests wr_walker_dispatch_offer_select | PERMISSIVE SELECT roles=public using=(EXISTS ( SELECT 1
++ policy walk_requests wr_client_select | PERMISSIVE SELECT roles=authenticated using=(client_id = auth.uid()) check=-
++ policy walk_requests wr_client_update | PERMISSIVE UPDATE roles=authenticated using=(client_id = auth.uid()) check=(client_id = auth.uid())
++ policy walk_requests wr_walker_dispatch_offer_select | PERMISSIVE SELECT roles=authenticated using=(EXISTS ( SELECT 1
+- policy walk_requests wr_walker_select | PERMISSIVE SELECT roles=public using=((walker_id = auth.uid()) OR (selected_walker_id = auth.uid()) OR ((status = 'open'::text) AND (payment_status = ANY (ARRAY['authorized'::text, 'paid'::text])))) check=-
+- policy walk_requests wr_walker_update | PERMISSIVE UPDATE roles=public using=((walker_id = auth.uid()) OR ((status = 'open'::text) AND (payment_status = ANY (ARRAY['authorized'::text, 'paid'::text])))) check=(walker_id = auth.uid())
++ policy walk_requests wr_walker_select | PERMISSIVE SELECT roles=authenticated using=((walker_id = auth.uid()) OR (selected_walker_id = auth.uid()) OR ((status = 'open'::text) AND (payment_status = ANY (ARRAY['authorized'::text, 'paid'::text])))) check=-
++ policy walk_requests wr_walker_update | PERMISSIVE UPDATE roles=authenticated using=((walker_id = auth.uid()) OR ((status = 'open'::text) AND (payment_status = ANY (ARRAY['authorized'::text, 'paid'::text])))) check=(walker_id = auth.uid())
+- tblpriv provider_dispatchable_walk_requests anon | DELETE,INSERT,SELECT,UPDATE
+- tblpriv provider_dispatchable_walk_requests authenticated | DELETE,INSERT,SELECT,UPDATE

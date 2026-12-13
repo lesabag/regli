@@ -85,6 +85,7 @@ directory.
 ```sh
 security-lab/scripts/run-hotfix-a.sh      # fresh lab, before + after suites, then teardown
 security-lab/scripts/run-c0.sh            # Hotfix C0 on the post-Hotfix-A baseline (baseline-c0/)
+security-lab/scripts/run-c1.sh            # Hotfix C1a on baseline-c0 with C0 applied (needs baseline/ too)
 ```
 
 `run-c0.sh` uses `REGLI_SECURITY_LAB_BASELINE=baseline-c0`, a separate post-Hotfix-A
@@ -98,6 +99,15 @@ these steps:
    migration runner.
 4. Requires the fingerprint delta to equal `expected/c0-fingerprint-delta.txt` exactly.
 5. Reruns every suite with `C0=after`.
+
+`run-c1.sh` builds the production state (Hotfix A recorded, C0 applied with the real runner),
+requires `sql/c1a-state.sql` to equal `expected/c1a-predeploy.txt` (the reviewed production
+state), runs every suite with `C0=after C1=before` (anonymous bypasses reproduce; C1a
+sabotage and drift gates), applies `2026121301_security_c1a_anonymous_booking_access.sql`
+with the real runner, requires the fingerprint delta to equal
+`expected/c1a-fingerprint-delta.txt` and the C1a state (including `security_invoker`, which
+the fingerprint does not cover) to equal `expected/c1a-postdeploy.txt`, then reruns every
+suite with `C1=after`.
 
 Or step by step:
 
@@ -120,6 +130,8 @@ REGLI_SECURITY_LAB=1 REGLI_SECURITY_LAB_MODE=after npm run test:security-lab
 | `docker-loopback-proxy.test.ts` | Docker-free policy tests of the loopback proxy (pinning, rejected bindings, parser-differential bypasses, pipelining); run by `setup-lab.sh` before any container exists |
 | `safety-guards.lab.ts` | C1-C10 container identity/port-binding tampers (tampered inspect documents, decoy containers), N1 reachability detector, E1-E8 environment/mode/link/nonce/permissions/config tampers; each must refuse before any test runs |
 | `c0-dispatch-authz.lab.ts` | C0: SQL role-switch matrix of the 5 dispatch RPCs; cron 33 command; `active_dispatch_offers` through PostgREST (anon, other walker, client, walker-app queries, service_role, writes); RPC hijack; legitimate accept/decline/recovery/advance/log flows; post-migration structure |
+| `c1-booking-privacy.lab.ts` | C1a: anon / authenticated access to `provider_dispatchable_walk_requests`, anon `walk_requests` reads and writes, anon overlap RPC, SQL-level PUBLIC/inherited privileges, a PUBLIC-grant defence-in-depth check, a scan of every anon-readable relation, C1b-scope cases recorded unchanged, 26 legitimate client/walker/admin/service flows; outcomes from database state must equal `expected/c1a-<mode>.txt` |
+| `c1a-migration-atomicity.lab.ts` | C1a X1 late failure, X2-X8 drift gates (view definition, ACL, options, policy expression, extra policy, function body, function ACL), X9/X10 lock timeouts, X11 re-run after apply; fingerprint and C1a state byte-identical after each |
 | `c0-migration-atomicity.lab.ts` | C0 X1 late failure, X2 drifted-view precondition, X3 lock timeout; fingerprint byte-identical after each |
 | `c0-edge-auth.lab.ts` | C0 `edgeAuth.ts` against the real GoTrue: E1-E11 (valid/forged/expired/alg=none/tampered service_role, anon, user, signed-out user) and the raw probe-response check |
 | `c0-edge-e2e.lab.ts` | C0 real `run-scheduled-dispatch` -> `start-dispatch` handlers (in-process, lab passthrough) with a synthetic eligible provider: cron JWT path dispatches, rerun idempotent, unauthenticated/forged/user callers rejected |

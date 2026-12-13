@@ -1,0 +1,54 @@
+# Hotfix C1a, before state (production as of 2026-12-13). Lab-verified, synthetic data only.
+# "<case> <outcome>" per line; outcomes are derived from database state. The executed set must
+# match exactly. S05 lists anon-executable SECURITY DEFINER functions over walk_requests
+# (the admin_* ones return aggregates only; tracked separately, not part of C1a).
+A01-anon-view-select LEAK
+A02-anon-view-update MODIFIED
+A03-anon-view-delete DELETED
+A04-anon-view-insert INSERTED
+A05-anon-table-select LEAK
+A06-anon-table-update UNCHANGED
+A07-anon-table-delete UNCHANGED
+A08-anon-table-insert NOT_INSERTED
+A09-anon-overlap-rpc LEAK
+V01-auth-view-select LEAK
+V02-walker-view-update MODIFIED
+V03-auth-view-delete DELETED
+S01-sql-anon-view LEAK
+S02-sql-anon-table LEAK
+S03-sql-public-grant-defence LEAK
+S04-anon-all-readable-relations LEAK:walk_requests,provider_dispatchable_walk_requests
+S05-anon-definer-fns-over-walk_requests admin_alerts_check,admin_kpi_metrics,admin_search_analytics,admin_supply_demand,can_read_related_client_profile,find_client_booking_overlaps,get_provider_insights,pricing_signals
+S06-attacker-phases-db-diff CHANGED
+# C1b scope: authenticated cross-tenant access, unchanged by C1a
+B01-auth-claims-open-paid-booking MODIFIED
+B02-walker-edits-unrelated-booking MODIFIED
+B03-walker-reads-unrelated-bookings LEAK
+B04-user-switches-own-role SWITCHED
+# Legitimate flows (identical in both states)
+L01-client-reads-own-booking OK
+L02-client-creates-own-booking OK
+L03-client-overlap-check-own OK
+L04-offered-walker-reads-offer OK
+L05-offered-walker-active-offers-view OK
+L06-service-dispatch-creates-attempt OK
+L07-service-accept-assigns-walker OK
+L08-assigned-walker-reads-new-job OK
+L09-assigned-walker-reads-job OK
+L10-walker-tracking-update OK
+L11-client-sees-tracking OK
+L12-walker-arrives OK
+L13-client-confirms-arrival OK
+L14-walker-starts-service OK
+L15-walker-reports-issue OK
+L16-walker-completes-service OK
+L17-service-marks-completed OK
+L18-walker-history OK
+L19-client-history OK
+L20-walker-leaves-scheduled-job OK
+L21-client-cancels-own-booking OK
+L22-admin-reads-all-bookings OK
+L23-admin-cancels-stuck-booking OK
+L24-service-reads-all-bookings OK
+L25-service-reads-view OK
+L26-service-updates-booking OK
