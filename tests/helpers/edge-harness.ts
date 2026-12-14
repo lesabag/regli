@@ -49,7 +49,13 @@ type HarnessState = {
   rpcResults: Record<string, unknown>
   functionResponses: Record<string, { status: number; body: unknown }>
   lastHandler: ((req: Request) => Promise<Response>) | null
+  externalHandler: ExternalHandler | null
 }
+
+// Opt-in mock for one external origin family (e.g. APNs). Requests it accepts are answered
+// in-process and never reach the network; everything else stays blocked.
+export type ExternalRequest = { method: string; url: URL; headers: Headers; body: unknown }
+export type ExternalHandler = (request: ExternalRequest) => Response | Promise<Response> | null
 
 declare global {
   var __edgeHarness: HarnessState
@@ -64,6 +70,7 @@ const state: HarnessState = {
   rpcResults: {},
   functionResponses: {},
   lastHandler: null,
+  externalHandler: null,
 }
 globalThis.__edgeHarness = state
 
@@ -196,6 +203,10 @@ async function fakeFetch(input: string | URL | Request, rawInit: RequestInit = {
     body = text
   }
 
+  if (url.origin !== (upstreamOrigin ?? SUPABASE_URL) && state.externalHandler) {
+    const mocked = await state.externalHandler({ method, url, headers, body })
+    if (mocked) return mocked
+  }
   if (url.origin !== (upstreamOrigin ?? SUPABASE_URL)) {
     state.external.push(`${method} ${url.origin}${url.pathname}`)
     throw new Error(`edge-harness: external network call blocked: ${url.origin}`)
@@ -243,14 +254,19 @@ globalThis.fetch = fakeFetch as typeof fetch
 
 const handlers = new Map<string, (req: Request) => Promise<Response>>()
 
-export async function loadEdgeFunction(name: string): Promise<(req: Request) => Promise<Response>> {
-  const cached = handlers.get(name)
+// `isolate` loads a separate module instance of the handler (fresh module-scope state), which
+// models a cold start in another runtime isolate. Shared modules imported by the handler are
+// still loaded once per process.
+export async function loadEdgeFunction(name: string, opts: { isolate?: string } = {}): Promise<(req: Request) => Promise<Response>> {
+  const key = opts.isolate ? `${name}?isolate=${opts.isolate}` : name
+  const cached = handlers.get(key)
   if (cached) return cached
   state.lastHandler = null
-  await import(pathToFileURL(path.join(FUNCTIONS_DIR, name, 'index.ts')).href)
+  const href = pathToFileURL(path.join(FUNCTIONS_DIR, name, 'index.ts')).href
+  await import(opts.isolate ? `${href}?isolate=${encodeURIComponent(opts.isolate)}` : href)
   const handler = state.lastHandler
   if (!handler) throw new Error(`edge-harness: ${name} did not call serve()`)
-  handlers.set(name, handler)
+  handlers.set(key, handler)
   return handler
 }
 
@@ -262,6 +278,19 @@ export function resetHarness(fixtures: { tables?: Record<string, Row[]>; users?:
   state.calls = []
   state.external = []
   state.stripeCalls = []
+  state.externalHandler = null
+}
+
+export function setExternalHandler(handler: ExternalHandler | null) {
+  state.externalHandler = handler
+}
+
+// Synthetic environment values for a test file (e.g. APNs configuration). `undefined` unsets.
+export function setHarnessEnv(values: Record<string, string | undefined>) {
+  for (const [name, value] of Object.entries(values)) {
+    if (value === undefined) delete env[name]
+    else env[name] = value
+  }
 }
 
 export function setFunctionResponse(name: string, status: number, body: unknown) {

@@ -3,6 +3,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.100.0'
 import { planTargetedPushDelivery, resolvePushLanguage } from '../_shared/pushDelivery.ts'
 import { buildPushEnvelope, buildPushDedupKey, getPushDedupWindowMs } from '../_shared/pushNotifications.ts'
 import { getPushCopy, normalizePushRecipientRole, type PushRecipientRole } from '../_shared/pushCopy.ts'
+import { createApnsProviderTokenCache } from '../_shared/apnsProviderToken.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -58,6 +59,16 @@ type PushTokenRow = {
   environment: string | null
   install_source: string | null
 }
+
+// Module scope = one runtime isolate. The signed APNs provider token is reused across requests
+// served by this isolate (see _shared/apnsProviderToken.ts); it is not shared between isolates.
+const apnsProviderTokens = createApnsProviderTokenCache({
+  sign: (credentials, issuedAtSeconds) =>
+    createApnsJwt(credentials.privateKeyPem, credentials.keyId, credentials.teamId, issuedAtSeconds),
+  onRefresh: ({ generation, reason }) => {
+    console.log('[Push] APNS provider token issued', { generation, reason })
+  },
+})
 
 const PROVIDER_NOTIFICATION_SOUND_TYPES = new Set([
   'new_dispatch_offer',
@@ -488,7 +499,12 @@ serve(async (req: Request) => {
       }, 200)
     }
 
-    const apnsJwt = await createApnsJwt(apnsPrivateKey, apnsKeyId, apnsTeamId)
+    const providerToken = await apnsProviderTokens.get({
+      privateKeyPem: apnsPrivateKey,
+      keyId: apnsKeyId,
+      teamId: apnsTeamId,
+    })
+    const apnsJwt = providerToken.token
     const groupedIosTokens = groupTokensByApnsEnvironment(iosTokens, apnsEnvironment)
     const staleTokensByEnvironment = new Map<ApnsEnvironment, Set<string>>()
     let sentCount = 0
@@ -511,6 +527,8 @@ serve(async (req: Request) => {
         endpoint: apnsHost,
         tokenCount: tokenRows.length,
         fallbackEnvironment: apnsEnvironment,
+        providerTokenGeneration: providerToken.generation,
+        providerTokenAgeSeconds: providerToken.ageSeconds,
       })
 
       for (const { token, user_id, install_source } of tokenRows) {
@@ -569,6 +587,8 @@ serve(async (req: Request) => {
             installSource,
             targetUserId: user_id,
           })
+
+          apnsProviderTokens.reportRejection(apnsJwt, res.status, apnsResponse.reason)
 
           if (shouldDeleteToken(res.status, apnsResponse.reason ?? apnsResponse.body)) {
             appendStaleToken(staleTokensByEnvironment, tokenEnvironment, token)
@@ -629,12 +649,17 @@ serve(async (req: Request) => {
   }
 })
 
-async function createApnsJwt(privateKeyPem: string, keyId: string, teamId: string): Promise<string> {
+async function createApnsJwt(
+  privateKeyPem: string,
+  keyId: string,
+  teamId: string,
+  issuedAtSeconds: number,
+): Promise<string> {
   const cryptoKey = await importPkcs8PrivateKey(privateKeyPem)
   const header = { alg: 'ES256', kid: keyId }
   const claims = {
     iss: teamId,
-    iat: Math.floor(Date.now() / 1000),
+    iat: issuedAtSeconds,
   }
 
   const signingInput = `${base64UrlEncodeJson(header)}.${base64UrlEncodeJson(claims)}`
