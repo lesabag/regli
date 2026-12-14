@@ -51,15 +51,17 @@ echo "== 1. explicit target and approved commit"
 [[ "$(cat supabase/.temp/project-ref 2>/dev/null)" == "$EXPECTED_REF" ]] || fail "linked project is not $EXPECTED_REF"
 ok "project $EXPECTED_REF, HEAD = approved $COMMIT ($(git rev-parse --abbrev-ref HEAD))"
 
-echo "== 2. clean release worktree"
+echo "== 2. clean release worktree; HEAD = local main = origin/main = approved commit"
 [[ -z "$(git status --porcelain --untracked-files=all -- supabase/migrations supabase/functions supabase/config.toml)" ]] \
   || fail "supabase/ has uncommitted or untracked files (db push would include them)"
 [[ -z "$(git status --porcelain --untracked-files=no)" ]] || fail "tracked files modified"
-if [[ $EXECUTE == 1 ]]; then
-  [[ "$(git rev-parse --abbrev-ref HEAD)" == "main" ]] || fail "execute only from main"
-  [[ "$(git ls-remote origin refs/heads/main | cut -f1)" == "$COMMIT" ]] || fail "origin/main is not the approved commit (push the approved commit first)"
-fi
-ok "no tracked modifications, no untracked files under supabase/"
+[[ -z "$(git status --porcelain --untracked-files=all)" ]] || fail "worktree has untracked files"
+# Any branch name (or a detached HEAD) is accepted; the commit identities are what count.
+[[ "$(git rev-parse --verify --quiet refs/heads/main)" == "$COMMIT" ]] || fail "local main is not the approved commit"
+git fetch --quiet origin +refs/heads/main:refs/remotes/origin/main || fail "git fetch origin main failed"
+[[ "$(git rev-parse --verify --quiet refs/remotes/origin/main)" == "$COMMIT" ]] || fail "freshly fetched origin/main is not the approved commit"
+[[ "$(git ls-remote origin refs/heads/main | cut -f1)" == "$COMMIT" ]] || fail "origin main (ls-remote) is not the approved commit"
+ok "worktree completely clean; HEAD, local main and fetched origin/main = $COMMIT"
 
 echo "== 3. migration file, checksum, baseline"
 [[ "$(shasum -a 256 "supabase/migrations/$MIGRATION" | cut -d' ' -f1)" == "$EXPECTED_SHA" ]] || fail "migration checksum mismatch"

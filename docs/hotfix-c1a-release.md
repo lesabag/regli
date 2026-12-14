@@ -73,8 +73,8 @@ with expression md5, function owner/body/config/ACL, API-role membership and byp
 state and Hotfix A invariants; 101 matched migrations and only `2026121301` pending; push
 dry-run lists exactly the file; the 28 Edge Functions equal `expected/c1a-functions-predeploy.txt`;
 a completed backup within 26 h; cron 29/33 healthy and no stuck/overdue dispatch work
-(`sql/c1a-health.sql`); no lock contention. `--execute` additionally requires `main` ==
-`origin/main` == the approved commit.
+(`sql/c1a-health.sql`); no lock contention. In both modes HEAD, local `main` and freshly
+fetched `origin/main` must equal the approved commit (any branch name or a detached HEAD).
 
 Post-checks: fingerprint = pre-state + `expected/c1a-fingerprint-delta.txt`; C1a state =
 `expected/c1a-postdeploy.txt`; C0 state; Hotfix A invariants; 102 synchronized migrations;
