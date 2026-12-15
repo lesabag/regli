@@ -1,0 +1,13 @@
+# Hotfix C1b Realtime (postgres_changes), after state. Lab-verified with the real Realtime
+# service, synthetic data only. Only participants (client, assigned walker, walker holding a
+# pending unexpired offer) receive booking changes; app subscriptions keep working.
+RT01-unrelated-walker-gets-unrelated-booking-change NOT_RECEIVED
+RT02-unrelated-walker-gets-other-walkers-job-change NOT_RECEIVED
+RT03-stale-selected-walker-gets-booking-change NOT_RECEIVED
+RT04-client-gets-other-clients-open-booking-change NOT_RECEIVED
+RT05-offered-walker-gets-offer-booking-change RECEIVED
+RT06-offered-walker-gets-new-offer-booking-change RECEIVED
+RT07-offered-walker-gets-own-attempt-insert RECEIVED
+RT08-assigned-walker-gets-own-job-change RECEIVED
+RT09-client-tracking-gets-own-job-change RECEIVED
+RT10-client-gets-own-booking-change RECEIVED

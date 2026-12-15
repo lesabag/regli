@@ -86,6 +86,8 @@ directory.
 security-lab/scripts/run-hotfix-a.sh      # fresh lab, before + after suites, then teardown
 security-lab/scripts/run-c0.sh            # Hotfix C0 on the post-Hotfix-A baseline (baseline-c0/)
 security-lab/scripts/run-c1.sh            # Hotfix C1a on baseline-c0 with C0 applied (needs baseline/ too)
+security-lab/scripts/run-c1b.sh           # Hotfix C1b on baseline-c0 with C0 + C1a applied (needs baseline/ too)
+security-lab/scripts/run-c1b-realtime.sh  # Hotfix C1b Realtime RLS (REGLI_SECURITY_LAB_REALTIME=1, config.realtime.toml)
 ```
 
 `run-c0.sh` uses `REGLI_SECURITY_LAB_BASELINE=baseline-c0`, a separate post-Hotfix-A
@@ -108,6 +110,22 @@ with the real runner, requires the fingerprint delta to equal
 `expected/c1a-fingerprint-delta.txt` and the C1a state (including `security_invoker`, which
 the fingerprint does not cover) to equal `expected/c1a-postdeploy.txt`, then reruns every
 suite with `C1=after`.
+
+`run-c1b.sh` builds the post-C1a production state (Hotfix A recorded, C0 and C1a applied with the
+real runner), requires `sql/c1a-state.sql` to equal `expected/c1a-postdeploy.txt` and
+`sql/c1b-state.sql` to equal `expected/c1b-predeploy.txt` (captured read-only from production),
+runs every suite with `C1=after C1B=before` (authenticated cross-tenant access reproduces; C1b
+sabotage and drift gates), applies `2026121501_security_c1b_authenticated_booking_access.sql`
+with the real runner, requires the fingerprint delta to equal `expected/c1b-fingerprint-delta.txt`,
+the C1b state to equal `expected/c1b-postdeploy.txt` and the C1a state to equal
+`expected/c1a-postdeploy-after-c1b.txt`, then reruns every suite with `C1B=after` (the C1a suite
+then uses `expected/c1a-after-c1b.txt`).
+
+`run-c1b-realtime.sh` is the only runner with the Realtime service. With
+`REGLI_SECURITY_LAB_REALTIME=1` the lab uses the reviewed `lab/config.realtime.toml` (identical to
+`config.toml` except `[realtime] enabled = true`), and the guards expect the realtime container
+(no published port) in addition to db/kong/rest/auth. Without the flag, realtime must be absent
+as before.
 
 Or step by step:
 
@@ -132,6 +150,9 @@ REGLI_SECURITY_LAB=1 REGLI_SECURITY_LAB_MODE=after npm run test:security-lab
 | `c0-dispatch-authz.lab.ts` | C0: SQL role-switch matrix of the 5 dispatch RPCs; cron 33 command; `active_dispatch_offers` through PostgREST (anon, other walker, client, walker-app queries, service_role, writes); RPC hijack; legitimate accept/decline/recovery/advance/log flows; post-migration structure |
 | `c1-booking-privacy.lab.ts` | C1a: anon / authenticated access to `provider_dispatchable_walk_requests`, anon `walk_requests` reads and writes, anon overlap RPC, SQL-level PUBLIC/inherited privileges, a PUBLIC-grant defence-in-depth check, a scan of every anon-readable relation, C1b-scope cases recorded unchanged, 26 legitimate client/walker/admin/service flows; outcomes from database state must equal `expected/c1a-<mode>.txt` |
 | `c1a-migration-atomicity.lab.ts` | C1a X1 late failure, X2-X8 drift gates (view definition, ACL, options, policy expression, extra policy, function body, function ACL), X9/X10 lock timeouts, X11 re-run after apply; fingerprint and C1a state byte-identical after each |
+| `c1b-authenticated-access.lab.ts` | C1b: U01-U27 unauthorized authenticated REST access (unrelated/other-walker reads and edits, claims outside dispatch, reassignment, stale `selected_walker_id`, expired/historical/rejected attempts, pending attempt on an assigned booking, overlap RPC for another client, role switch, forged/extended dispatch rows, embedded reads); S01-S09 the same in SQL as `authenticated` with JWT claims plus a DB diff; F01-F05 column-integrity boundary (C2 scope, recorded unchanged); N01 pre-existing notification insert; L01-L39 legitimate client/walker/admin/service flows (incl. real dispatch RPCs, ratings, tips, notifications); C01-C03 intended behaviour changes; outcomes must equal `expected/c1b-<mode>.txt` |
+| `c1b-migration-atomicity.lab.ts` | C1b X1 late failure, X2-X10 drift gates (policy expression, extra policy, dispatch_attempts policy, dispatch_candidates policy, function body, function ACL, `is_admin()`, RLS not forced, column grant), X11/X12 lock bounds, X13 re-run after apply; fingerprint and C1b state byte-identical after each |
+| `c1b-realtime.lab.ts` | C1b RT01-RT10 through the real Realtime service (only with `REGLI_SECURITY_LAB_REALTIME=1`): unrelated walker / client / stale selected walker receive no booking changes; offered walker, assigned walker, client tracking and own bookings keep receiving them; outcomes must equal `expected/c1b-realtime-<mode>.txt` |
 | `c0-migration-atomicity.lab.ts` | C0 X1 late failure, X2 drifted-view precondition, X3 lock timeout; fingerprint byte-identical after each |
 | `c0-edge-auth.lab.ts` | C0 `edgeAuth.ts` against the real GoTrue: E1-E11 (valid/forged/expired/alg=none/tampered service_role, anon, user, signed-out user) and the raw probe-response check |
 | `c0-edge-e2e.lab.ts` | C0 real `run-scheduled-dispatch` -> `start-dispatch` handlers (in-process, lab passthrough) with a synthetic eligible provider: cron JWT path dispatches, rerun idempotent, unauthenticated/forged/user callers rejected |

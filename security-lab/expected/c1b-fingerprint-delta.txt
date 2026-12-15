@@ -1,0 +1,22 @@
+- fn find_client_booking_overlaps(uuid,timestamp with time zone,integer) | secdef=true owner=postgres cfg=search_path=public anon=false auth=true svc=true md5=c584b01a526fbe42feac1212193a0ae0
++ fn find_client_booking_overlaps(uuid,timestamp with time zone,integer) | secdef=false owner=postgres cfg=search_path=public, pg_temp anon=false auth=true svc=true md5=e762f6d264bd01aea9e24776676672c9
+- policy walk_requests Clients can view their own walk requests | PERMISSIVE SELECT roles=authenticated using=((client_id = auth.uid()) OR is_admin() OR (EXISTS ( SELECT 1
+-    FROM profiles p
+-   WHERE ((p.id = auth.uid()) AND (p.role = 'walker'::text))))) check=-
+- policy walk_requests Walkers can release their own accepted jobs | PERMISSIVE UPDATE roles=authenticated using=(auth.uid() = walker_id) check=(client_id IS NOT NULL)
+- policy walk_requests Walkers can update walk requests | PERMISSIVE UPDATE roles=authenticated using=(is_admin() OR (EXISTS ( SELECT 1
+-    FROM profiles p
+-   WHERE ((p.id = auth.uid()) AND (p.role = 'walker'::text))))) check=(is_admin() OR (walker_id = auth.uid()) OR (EXISTS ( SELECT 1
+-    FROM profiles p
+-   WHERE ((p.id = auth.uid()) AND (p.role = 'walker'::text)))))
+- policy walk_requests wr_walker_dispatch_offer_select | PERMISSIVE SELECT roles=authenticated using=(EXISTS ( SELECT 1
+-    FROM (dispatch_attempts da
+-      JOIN dispatch_candidates dc ON (((dc.request_id = da.request_id) AND (dc.rank = da.attempt_no))))
+-   WHERE ((da.request_id = walk_requests.id) AND (da.status = 'pending'::dispatch_attempt_status) AND (da.expires_at > now()) AND (dc.walker_id = auth.uid())))) check=-
+- policy walk_requests wr_walker_select | PERMISSIVE SELECT roles=authenticated using=((walker_id = auth.uid()) OR (selected_walker_id = auth.uid()) OR ((status = 'open'::text) AND (payment_status = ANY (ARRAY['authorized'::text, 'paid'::text])))) check=-
+- policy walk_requests wr_walker_update | PERMISSIVE UPDATE roles=authenticated using=((walker_id = auth.uid()) OR ((status = 'open'::text) AND (payment_status = ANY (ARRAY['authorized'::text, 'paid'::text])))) check=(walker_id = auth.uid())
++ policy walk_requests wr_walker_dispatch_offer_select | PERMISSIVE SELECT roles=authenticated using=((status = 'open'::text) AND (walker_id IS NULL) AND (EXISTS ( SELECT 1
++    FROM dispatch_attempts da
++   WHERE ((da.request_id = walk_requests.id) AND (da.walker_id = ( SELECT auth.uid() AS uid)) AND (da.status = 'pending'::dispatch_attempt_status) AND (da.expires_at > now()))))) check=-
++ policy walk_requests wr_walker_select | PERMISSIVE SELECT roles=authenticated using=(walker_id = ( SELECT auth.uid() AS uid)) check=-
++ policy walk_requests wr_walker_update | PERMISSIVE UPDATE roles=authenticated using=(walker_id = ( SELECT auth.uid() AS uid)) check=(walker_id = ( SELECT auth.uid() AS uid))

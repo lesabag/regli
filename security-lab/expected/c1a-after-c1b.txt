@@ -1,0 +1,53 @@
+# Hotfix C1a suite after Hotfix C1b. Lab-verified, synthetic data only. anon is denied on every
+# path; the C1b-scope cases B01-B03 are closed (B04 role switching is C2 scope); L20 (direct-PATCH
+# release, never called by any UI) is intentionally removed by C1b.
+A01-anon-view-select DENIED
+A02-anon-view-update UNCHANGED
+A03-anon-view-delete UNCHANGED
+A04-anon-view-insert NOT_INSERTED
+A05-anon-table-select EMPTY
+A06-anon-table-update UNCHANGED
+A07-anon-table-delete UNCHANGED
+A08-anon-table-insert NOT_INSERTED
+A09-anon-overlap-rpc DENIED
+V01-auth-view-select DENIED
+V02-walker-view-update UNCHANGED
+V03-auth-view-delete UNCHANGED
+S01-sql-anon-view DENIED
+S02-sql-anon-table EMPTY
+S03-sql-public-grant-defence EMPTY
+S04-anon-all-readable-relations NONE
+S05-anon-definer-fns-over-walk_requests admin_alerts_check,admin_kpi_metrics,admin_search_analytics,admin_supply_demand,can_read_related_client_profile,get_provider_insights,pricing_signals
+S06-attacker-phases-db-diff UNCHANGED
+# C1b scope: closed by C1b (B04: C2 scope)
+B01-auth-claims-open-paid-booking UNCHANGED
+B02-walker-edits-unrelated-booking UNCHANGED
+B03-walker-reads-unrelated-bookings EMPTY
+B04-user-switches-own-role SWITCHED
+# Legitimate flows (L20: direct release intentionally removed by C1b, recorded FAIL; see C1b case C02)
+L01-client-reads-own-booking OK
+L02-client-creates-own-booking OK
+L03-client-overlap-check-own OK
+L04-offered-walker-reads-offer OK
+L05-offered-walker-active-offers-view OK
+L06-service-dispatch-creates-attempt OK
+L07-service-accept-assigns-walker OK
+L08-assigned-walker-reads-new-job OK
+L09-assigned-walker-reads-job OK
+L10-walker-tracking-update OK
+L11-client-sees-tracking OK
+L12-walker-arrives OK
+L13-client-confirms-arrival OK
+L14-walker-starts-service OK
+L15-walker-reports-issue OK
+L16-walker-completes-service OK
+L17-service-marks-completed OK
+L18-walker-history OK
+L19-client-history OK
+L20-walker-leaves-scheduled-job FAIL
+L21-client-cancels-own-booking OK
+L22-admin-reads-all-bookings OK
+L23-admin-cancels-stuck-booking OK
+L24-service-reads-all-bookings OK
+L25-service-reads-view OK
+L26-service-updates-booking OK

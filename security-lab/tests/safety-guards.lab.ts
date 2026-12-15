@@ -15,7 +15,7 @@ import { createServer, type Server } from 'node:net'
 import { join } from 'node:path'
 import test from 'node:test'
 import {
-  assertContainers, assertMatchesExpected, assertNotReachableExternally, checkContainer, LAB_CONTAINERS, LAB_PROJECT, LAB_ROOT,
+  assertContainers, assertMatchesExpected, assertNotReachableExternally, checkContainer, LAB_CONFIG, LAB_CONTAINERS, LAB_PROJECT, LAB_ROOT,
   lab as getLab, labContainerSpec, REPO_ROOT, run, WORK, type ContainerSpec, type Outcome,
 } from './_guard.ts'
 
@@ -190,7 +190,7 @@ test('Security lab safety guards fail closed', async (t) => {
   await check('E8', 'workdir config differs from the reviewed config', () => {
     const cfg = join(WORK, 'supabase', 'config.toml')
     writeFileSync(cfg, readFileSync(cfg, 'utf8') + '\n# tamper\n')
-    try { refusesToStart(baseEnv(), /workdir config differs/) } finally { copyFileSync(join(LAB_ROOT, 'lab', 'config.toml'), cfg) }
+    try { refusesToStart(baseEnv(), /workdir config differs/) } finally { copyFileSync(join(LAB_ROOT, 'lab', LAB_CONFIG), cfg) }
   })
 
   await t.test('all tampers restored: lab still passes every guard', () => assertContainers())

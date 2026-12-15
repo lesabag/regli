@@ -25,7 +25,7 @@ assert_private_file "$BASELINE_DIR/remote-fingerprint.txt"
 rm -rf "$WORK"
 mkdir -p "$WORK/supabase/migrations" "$WORK/logs"
 chmod 700 "$WORK"
-cp "$LAB_ROOT/lab/config.toml" "$WORK/supabase/config.toml"
+cp "$LAB_CONFIG" "$WORK/supabase/config.toml"
 assert_not_linked
 assert_lab_config
 

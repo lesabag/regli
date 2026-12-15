@@ -1,0 +1,12 @@
+# Hotfix C1b Realtime (postgres_changes), before state. Lab-verified with the real Realtime
+# service, synthetic data only. Unrelated walkers / clients receive other users' booking rows.
+RT01-unrelated-walker-gets-unrelated-booking-change RECEIVED
+RT02-unrelated-walker-gets-other-walkers-job-change RECEIVED
+RT03-stale-selected-walker-gets-booking-change RECEIVED
+RT04-client-gets-other-clients-open-booking-change RECEIVED
+RT05-offered-walker-gets-offer-booking-change RECEIVED
+RT06-offered-walker-gets-new-offer-booking-change RECEIVED
+RT07-offered-walker-gets-own-attempt-insert RECEIVED
+RT08-assigned-walker-gets-own-job-change RECEIVED
+RT09-client-tracking-gets-own-job-change RECEIVED
+RT10-client-gets-own-booking-change RECEIVED

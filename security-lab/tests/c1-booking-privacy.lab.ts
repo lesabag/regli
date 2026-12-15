@@ -35,8 +35,22 @@ function c1State(lab: Lab): C1 {
   return anonExec === 't' ? 'before' : 'after'
 }
 
-function expectedOutcomes(mode: C1): Record<string, string> {
-  const text = readFileSync(join(LAB_ROOT, 'expected', `c1a-${mode}.txt`), 'utf8')
+// After Hotfix C1b the C1b-scope cases (B01-B03) are closed and the direct-PATCH release
+// (L20, no UI caller) is intentionally removed: expected/c1a-after-c1b.txt.
+function c1bApplied(lab: Lab): boolean {
+  const n = psqlOk(lab, "select count(*) from pg_policies where schemaname = 'public' and tablename = 'walk_requests' and policyname = 'Walkers can update walk requests';")
+  const applied = n === '0'
+  const want = process.env.REGLI_SECURITY_LAB_C1B
+  if (want !== undefined) assert.equal(applied ? 'after' : 'before', want, `lab database is not in the C1b ${want} state`)
+  return applied
+}
+
+function expectedFile(mode: C1, c1b: boolean): string {
+  return mode === 'after' && c1b ? 'c1a-after-c1b.txt' : `c1a-${mode}.txt`
+}
+
+function expectedOutcomes(file: string): Record<string, string> {
+  const text = readFileSync(join(LAB_ROOT, 'expected', file), 'utf8')
   const m: Record<string, string> = {}
   for (const line of text.split('\n')) {
     const l = line.trim()
@@ -56,6 +70,7 @@ test('Hotfix C1a anonymous booking access (database + REST)', async (t) => {
   assert.equal(L.mode, 'after', 'C1 runs on the post-C0 baseline (REGLI_SECURITY_LAB_MODE=after)')
   assert.equal(psqlOk(L, "select has_function_privilege('anon', 'public.accept_dispatch_attempt(uuid,uuid,uuid)', 'EXECUTE');"), 'f', 'C1 runs on the post-C0 state')
   assert.equal(c1State(L), mode, `lab database is not in the C1 ${mode} state`)
+  const EXPECTED = expectedFile(mode, c1bApplied(L))
 
   const RUN = `c1${mode}${Date.now()}`
   const MARK = `c1lab${randomUUID().slice(0, 8)}`
@@ -385,8 +400,8 @@ rollback;`)
     record('L26-service-updates-booking', ok(field(R.vTblUpd, 'payment_status') === 'paid'), at(r.status))
   })
 
-  await t.test(`recorded outcomes match expected/c1a-${mode}.txt`, () => {
-    assert.deepEqual(outcomes, expectedOutcomes(mode))
+  await t.test(`recorded outcomes match expected/${EXPECTED}`, () => {
+    assert.deepEqual(outcomes, expectedOutcomes(EXPECTED))
   })
   await t.test('no outbound integration calls were queued', () => assertIsolation(L))
 })

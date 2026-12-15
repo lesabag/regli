@@ -18,7 +18,16 @@ LAB_PROJECT="regli-security-lab"
 DB_CONTAINER="supabase_db_${LAB_PROJECT}"
 KONG_CONTAINER="supabase_kong_${LAB_PROJECT}"
 LAB_NETWORK="supabase_network_${LAB_PROJECT}"
-LAB_CONTAINERS="supabase_auth_${LAB_PROJECT} supabase_db_${LAB_PROJECT} supabase_kong_${LAB_PROJECT} supabase_rest_${LAB_PROJECT}"
+# Realtime is off unless REGLI_SECURITY_LAB_REALTIME=1 (Hotfix C1b Realtime RLS tests); it then
+# uses the reviewed lab/config.realtime.toml (identical except [realtime] enabled = true) and the
+# realtime container joins the expected set. It publishes no host port (reached through kong).
+case "${REGLI_SECURITY_LAB_REALTIME:-0}" in
+  0) LAB_CONFIG="$LAB_ROOT/lab/config.toml"
+     LAB_CONTAINERS="supabase_auth_${LAB_PROJECT} supabase_db_${LAB_PROJECT} supabase_kong_${LAB_PROJECT} supabase_rest_${LAB_PROJECT}" ;;
+  1) LAB_CONFIG="$LAB_ROOT/lab/config.realtime.toml"
+     LAB_CONTAINERS="supabase_auth_${LAB_PROJECT} supabase_db_${LAB_PROJECT} supabase_kong_${LAB_PROJECT} supabase_realtime_${LAB_PROJECT} supabase_rest_${LAB_PROJECT}" ;;
+  *) echo "security-lab: ABORT: REGLI_SECURITY_LAB_REALTIME must be 0 or 1" >&2; exit 1 ;;
+esac
 LAB_API_URL="http://127.0.0.1:55321"
 LAB_API_PORT="55321"
 LAB_DB_PORT="55322"
@@ -114,8 +123,8 @@ assert_not_linked() {
 }
 
 assert_lab_config() {
-  cmp -s "$LAB_ROOT/lab/config.toml" "$WORK/supabase/config.toml" \
-    || die "workdir config differs from the reviewed security-lab/lab/config.toml"
+  cmp -s "$LAB_CONFIG" "$WORK/supabase/config.toml" \
+    || die "workdir config differs from the reviewed $(basename "$LAB_CONFIG")"
   grep -q '^project_id = "regli-security-lab"$' "$WORK/supabase/config.toml" || die "unexpected project_id"
 }
 

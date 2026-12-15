@@ -186,9 +186,9 @@ function assertWorkdir() {
   for (const f of ['project-ref', 'pooler-url', 'linked-project.json']) {
     assert.ok(!existsSync(join(WORK, 'supabase', '.temp', f)), `lab workdir is linked (${f})`)
   }
-  const reviewed = readFileSync(join(LAB_ROOT, 'lab', 'config.toml'))
+  const reviewed = readFileSync(join(LAB_ROOT, 'lab', LAB_CONFIG))
   const active = readFileSync(join(WORK, 'supabase', 'config.toml'))
-  assert.ok(reviewed.equals(active), 'workdir config differs from security-lab/lab/config.toml')
+  assert.ok(reviewed.equals(active), `workdir config differs from security-lab/lab/${LAB_CONFIG}`)
   assert.match(active.toString(), /^\[edge_runtime\]\nenabled = false$/m, 'edge runtime must be disabled')
 }
 
@@ -198,7 +198,12 @@ function inspect(container: string): Record<string, unknown> | null {
   return (JSON.parse(r.stdout) as Record<string, unknown>[])[0] ?? null
 }
 
-export const LAB_CONTAINERS = ['db', 'kong', 'rest', 'auth'].map((s) => `supabase_${s}_${LAB_PROJECT}`)
+// Realtime only with REGLI_SECURITY_LAB_REALTIME=1 (reviewed lab/config.realtime.toml; no host port).
+const realtimeFlag = process.env.REGLI_SECURITY_LAB_REALTIME ?? '0'
+if (realtimeFlag !== '0' && realtimeFlag !== '1') throw new Error('REGLI_SECURITY_LAB_REALTIME must be 0 or 1')
+export const LAB_REALTIME = realtimeFlag === '1'
+export const LAB_CONFIG = LAB_REALTIME ? 'config.realtime.toml' : 'config.toml'
+export const LAB_CONTAINERS = ['db', 'kong', 'rest', 'auth', ...(LAB_REALTIME ? ['realtime'] : [])].map((s) => `supabase_${s}_${LAB_PROJECT}`)
 
 export type ContainerSpec = { project: string; workdir: string; port: [string, string] | null }
 type Inspect = {
@@ -240,7 +245,7 @@ export function assertContainers() {
   const r = run('docker', ['ps', '-a', '--filter', `label=com.supabase.cli.project=${LAB_PROJECT}`, '--format', '{{.Names}}'])
   assert.equal(r.code, 0, 'docker ps failed')
   assert.deepEqual(r.stdout.split('\n').filter(Boolean).sort(), [...LAB_CONTAINERS].sort(), 'unexpected containers in the lab project')
-  for (const unwanted of ['edge_runtime', 'realtime', 'storage', 'studio', 'pg_meta', 'imgproxy', 'inbucket', 'analytics', 'vector', 'pooler']) {
+  for (const unwanted of ['edge_runtime', ...(LAB_REALTIME ? [] : ['realtime']), 'storage', 'studio', 'pg_meta', 'imgproxy', 'inbucket', 'analytics', 'vector', 'pooler']) {
     assert.equal(inspect(`supabase_${unwanted}_${LAB_PROJECT}`)?.['State'] ? 'present' : 'absent', 'absent',
       `service ${unwanted} must not exist in the lab`)
   }

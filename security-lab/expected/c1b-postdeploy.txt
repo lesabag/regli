@@ -1,0 +1,49 @@
+api role bypassrls/super | none
+api role privileged membership | none
+column grants dispatch_attempts | 0
+column grants dispatch_candidates | 0
+column grants walk_requests | 0
+dependent policy notifications Authenticated users can insert notifications | public INSERT expr_md5=a01ab0e1724e823335c2718103b280fc
+dependent policy ratings ratings_insert | public INSERT expr_md5=c468feb64cc8fc4307c8e4c6e2970da7
+dependent policy walker_tips walker_tips_insert_own_completed_walks | public INSERT expr_md5=779e83bac147877a9b3c9bd5b407f02e
+helper is_admin | postgres secdef=true cfg=search_path=public src_md5=a2af9fab677e5c49ab62fbf3afdda035 auth_exec=true
+helper uid | supabase_auth_admin secdef=false cfg=NULL src_md5=cdef18c69c4f4cbbced2eaf81e628b49 auth_exec=true
+overlap fn | postgres secdef=false lang=plpgsql vol=s cfg=search_path=public, pg_temp src_md5=e762f6d264bd01aea9e24776676672c9
+overlap fn acl | {postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}
+overlap fn overloads | 1
+overlap fn result | TABLE(request_id uuid, scheduled_for timestamp with time zone, service_type text, booking_timing text, recurring_booking_id uuid)
+policy count dispatch_attempts | 1
+policy count dispatch_candidates | 0
+policy count walk_requests | 11
+policy dispatch_attempts dispatch_attempts_walker_select_own | authenticated SELECT PERMISSIVE expr_md5=5e1d497dbd19c0ad4f565feb1c7745f9
+policy walk_requests Admins can manage all walk requests | authenticated DELETE PERMISSIVE expr_md5=4ca46077787eba5fc57ee1de8f83e663
+policy walk_requests Admins can update all walk requests | authenticated UPDATE PERMISSIVE expr_md5=7699366615445423e1ae7edd16a4437c
+policy walk_requests Clients can cancel their own jobs | authenticated UPDATE PERMISSIVE expr_md5=4137ed32b5fb70b40e3910d57424de3c
+policy walk_requests Clients can insert their own walk requests | authenticated INSERT PERMISSIVE expr_md5=3a1a771b68820d964e82c20563842f49
+policy walk_requests wr_admin_all | authenticated ALL PERMISSIVE expr_md5=7699366615445423e1ae7edd16a4437c
+policy walk_requests wr_admin_select | authenticated SELECT PERMISSIVE expr_md5=4ca46077787eba5fc57ee1de8f83e663
+policy walk_requests wr_client_select | authenticated SELECT PERMISSIVE expr_md5=4d8b1a17f60bb4e47992a12ea4206062
+policy walk_requests wr_client_update | authenticated UPDATE PERMISSIVE expr_md5=464a4f3385a185e6f9afc99fb4e86a02
+policy walk_requests wr_walker_dispatch_offer_select | authenticated SELECT PERMISSIVE expr_md5=7ca817b7b28b43dd7e778761c73cf5c2
+policy walk_requests wr_walker_select | authenticated SELECT PERMISSIVE expr_md5=3ba9832e2024ddae5235feec2f4ed5c4
+policy walk_requests wr_walker_update | authenticated UPDATE PERMISSIVE expr_md5=155c243eb0f8588b82326962d2336244
+rls/force dispatch_attempts | true/false owner=postgres
+rls/force dispatch_candidates | true/false owner=postgres
+rls/force walk_requests | true/true owner=postgres
+tblpriv active_dispatch_offers anon | none
+tblpriv active_dispatch_offers authenticated | SELECT
+tblpriv active_dispatch_offers public | none
+tblpriv active_dispatch_offers service_role | SELECT
+tblpriv dispatch_attempts anon | DELETE,INSERT,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE
+tblpriv dispatch_attempts authenticated | DELETE,INSERT,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE
+tblpriv dispatch_attempts public | none
+tblpriv dispatch_attempts service_role | DELETE,INSERT,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE
+tblpriv dispatch_candidates anon | DELETE,INSERT,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE
+tblpriv dispatch_candidates authenticated | DELETE,INSERT,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE
+tblpriv dispatch_candidates public | none
+tblpriv dispatch_candidates service_role | DELETE,INSERT,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE
+tblpriv walk_requests anon | DELETE,INSERT,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE
+tblpriv walk_requests authenticated | DELETE,INSERT,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE
+tblpriv walk_requests public | none
+tblpriv walk_requests service_role | DELETE,INSERT,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE
+view active_dispatch_offers | postgres opts=security_barrier=true def_md5=53e19c080cb8a47363cee26f4b2b8440
