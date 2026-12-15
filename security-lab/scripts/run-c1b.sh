@@ -7,6 +7,7 @@
 #   gates) -> real migration runner applies C1b -> exact fingerprint delta
 #   (expected/c1b-fingerprint-delta.txt) + C1b state == expected/c1b-postdeploy.txt
 #   -> all suites in the C1b after state (including the Hotfix A, C0 and C1a suites).
+# The ownership suite (c1b-ownership.lab.ts) runs in both phases; guard sabotage X14-X23 in the before phase.
 # Containers are created only through the loopback proxy (see README). The lab is torn
 # down on exit (also on failure) unless REGLI_SECURITY_LAB_KEEP=1.
 export REGLI_SECURITY_LAB_BASELINE=baseline-c0

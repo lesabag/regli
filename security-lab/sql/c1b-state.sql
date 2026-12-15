@@ -4,7 +4,11 @@
 -- walk_requests / dispatch_attempts / dispatch_candidates (with exact expressions), RLS
 -- flags, effective table privileges of the API roles, the overlap function (security mode,
 -- language, configuration, body, ACL), the helpers the policies rely on, the
--- active_dispatch_offers view, and the participant-dependent policies on other tables.
+-- active_dispatch_offers view, the participant-dependent policies on other tables, and the
+-- ownership guard surface: walk_requests triggers (definition, enabled state, firing order),
+-- the guard and trigger function bodies/ACLs, the profiles privilege guard that is_admin()
+-- relies on, auth.users triggers, and the SECURITY DEFINER functions that write walk_requests
+-- or run dynamic SQL for the API roles.
 select k, v from (
   select 'policy ' || tablename || ' ' || policyname as k,
          array_to_string(roles, ',') || ' ' || cmd || ' ' || permissive
@@ -66,5 +70,35 @@ select k, v from (
   union all
   select 'api role bypassrls/super', coalesce(string_agg(rolname::text, ','), 'none')
     from pg_roles where rolname in ('anon', 'authenticated') and (rolbypassrls or rolsuper)
+  union all
+  select 'trigger walk_requests ' || t.tgname, 'enabled=' || t.tgenabled::text || ' def_md5=' || md5(pg_get_triggerdef(t.oid))
+    from pg_trigger t where t.tgrelid = 'public.walk_requests'::regclass and not t.tgisinternal
+  union all
+  select 'trigger order walk_requests before-row', coalesce(string_agg(t.tgname, ',' order by t.tgname collate "C"), 'none')
+    from pg_trigger t where t.tgrelid = 'public.walk_requests'::regclass and not t.tgisinternal and (t.tgtype & 3) = 3
+  union all
+  select 'trigger fn ' || f.name, coalesce((select pg_get_userbyid(p.proowner)::text || ' secdef=' || p.prosecdef::text || ' lang=' || l.lanname::text
+           || ' cfg=' || coalesce(array_to_string(p.proconfig, ','), 'NULL') || ' src_md5=' || md5(p.prosrc) || ' acl=' || coalesce(p.proacl::text, 'NULL')
+         from pg_proc p join pg_language l on l.oid = p.prolang
+         where p.pronamespace = 'public'::regnamespace and p.proname = f.name), 'absent')
+    from unnest(array['guard_walk_request_ownership', 'set_walk_request_scheduler_defaults', 'enforce_walk_request_pre_dispatch_state',
+                      'guard_profile_privileged_columns']) as f(name)
+  union all
+  select 'trigger profiles ' || t.tgname, 'enabled=' || t.tgenabled::text || ' def_md5=' || md5(pg_get_triggerdef(t.oid))
+    from pg_trigger t where t.tgrelid = 'public.profiles'::regclass and not t.tgisinternal and t.tgname = 'zzz_profiles_guard_privileged_columns'
+  union all
+  select 'trigger count auth.users', count(*)::text from pg_trigger where tgrelid = 'auth.users'::regclass and not tgisinternal
+  union all
+  select 'definer walk_requests writers', coalesce(string_agg(p.oid::regprocedure::text || ' owner=' || pg_get_userbyid(p.proowner)::text
+           || ' acl=' || coalesce(p.proacl::text, 'NULL') || ' src_md5=' || md5(p.prosrc), '; ' order by p.oid::regprocedure::text), 'none')
+    from pg_proc p
+    where p.prosecdef and p.prosrc ~* '(update|insert[[:space:]]+into|delete[[:space:]]+from)[[:space:]]+(public\.)?"?walk_requests'
+  union all
+  select 'definer dynamic sql api-executable', coalesce(string_agg(p.oid::regprocedure::text, '; ' order by p.oid::regprocedure::text), 'none')
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where p.prosecdef and p.prorettype <> 'event_trigger'::regtype and p.prosrc ~* 'execute[[:space:]]'
+      and n.nspname not in ('pg_catalog', 'information_schema', 'auth', 'storage', 'realtime', 'vault', 'extensions',
+                            'graphql', 'graphql_public', 'pgbouncer', 'supabase_functions', 'net', 'cron', 'pgsodium')
+      and (has_function_privilege('anon', p.oid, 'EXECUTE') or has_function_privilege('authenticated', p.oid, 'EXECUTE'))
 ) s
 order by k;

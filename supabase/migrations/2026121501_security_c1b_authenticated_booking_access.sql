@@ -41,18 +41,41 @@
 -- itself or an admin. service_role / postgres callers are unrestricted. Signature, result
 -- type, filters and grants are unchanged.
 --
+-- Ownership guard (trigger zzz_walk_requests_guard_ownership -> guard_walk_request_ownership,
+-- SECURITY INVOKER, empty search_path, Hotfix A pattern). RLS cannot compare NEW with OLD, so
+-- the booking relationship columns are protected by a BEFORE INSERT OR UPDATE row trigger
+-- that fires after every other BEFORE trigger on walk_requests (name order):
+--   trusted   current_user service_role (Edge Functions), postgres (migrations, pg_cron, the
+--             postgres-owned SECURITY DEFINER dispatch functions accept_dispatch_attempt /
+--             advance_dispatch_request, which only service_role may execute, and foreign key
+--             actions), supabase_admin: unrestricted (server-side creation, preferred
+--             provider, recurring generation, dispatch, unassignment).
+--   everyone else (authenticated, anon, any other role): a missing auth.uid() is rejected.
+--     INSERT  client_id must be auth.uid(); walker_id and selected_walker_id must be NULL.
+--     UPDATE  client_id is immutable (admins included). walker_id / selected_walker_id may
+--             change only for is_admin() (profiles.role = 'admin', server-managed since
+--             Hotfix A), except that the provider already assigned to an accepted booking
+--             may record itself as selected_walker_id (the accept-dispatch follow-up;
+--             accept_dispatch_attempt already sets the same value). Unchanged values pass.
+--   Upserts run both halves (INSERT rules on the proposed row, UPDATE rules on the merge).
+--   TRIGGER on walk_requests is revoked from PUBLIC/anon/authenticated so API roles cannot
+--   attach a trigger that runs after the guard.
+--
 -- NOT in scope (documented for C2 / Hotfix B; this is not financial integrity protection):
--- clients and assigned providers can still modify financial, assignment and lifecycle
--- columns of the rows they may update (price, amount, payment_status, status, walker_id on
--- the client's own booking, selected_walker_id, timestamps); active_dispatch_offers still
--- shows client email / payment intent id to the offered provider; profile role switching
--- client <-> walker; TRUNCATE/TRIGGER/REFERENCES default grants (not reachable via the API).
+-- clients and assigned providers can still modify financial and lifecycle columns of the
+-- rows they may update (price, amount, payment_status, status, timestamps);
+-- active_dispatch_offers still shows client email / payment intent id to the offered
+-- provider; profile role switching client <-> walker; TRUNCATE/TRIGGER/REFERENCES default
+-- grants on the other booking tables and TRUNCATE/REFERENCES on walk_requests (not reachable
+-- via the API).
 --
 -- Forward-only, no data changes. Every statement runs in the migration runner's single
 -- transaction. Preconditions pin the exact reviewed production state (all 14 walk_requests
 -- policies, the dispatch_attempts policy the offer policy relies on, dispatch_candidates
 -- without policies, RLS flags, is_admin(), the overlap function's signature, body, owner,
--- configuration and ACL); any drift aborts the whole file before anything changes. Policy
+-- configuration and ACL, the walk_requests triggers and their functions, the SECURITY DEFINER
+-- functions that write walk_requests and their ACLs, the profiles privilege guard that
+-- is_admin() relies on); any drift aborts the whole file before anything changes. Policy
 -- expressions are compared as deparsed by pg_policies with search_path fixed below.
 
 SET LOCAL lock_timeout = '5s';
@@ -159,6 +182,93 @@ begin
   if r.acl is distinct from '{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}' then
     raise exception 'C1b precondition: unexpected find_client_booking_overlaps ACL %', r.acl;
   end if;
+
+  -- Ownership guard: not present yet.
+  if to_regprocedure('public.guard_walk_request_ownership()') is not null
+     or exists (select 1 from pg_catalog.pg_proc where proname = 'guard_walk_request_ownership')
+     or exists (select 1 from pg_catalog.pg_trigger where tgname = 'zzz_walk_requests_guard_ownership') then
+    raise exception 'C1b precondition: ownership guard function or trigger already exists';
+  end if;
+
+  -- walk_requests triggers: exactly the reviewed two (neither writes client_id, walker_id or
+  -- selected_walker_id), enabled, with the reviewed function bodies.
+  with expected(tgname, def, enabled) as (values
+    ('trg_walk_request_scheduler_defaults',
+     'CREATE TRIGGER trg_walk_request_scheduler_defaults BEFORE INSERT OR UPDATE ON public.walk_requests FOR EACH ROW EXECUTE FUNCTION set_walk_request_scheduler_defaults()', 'O'),
+    ('zzz_enforce_walk_request_pre_dispatch_state',
+     'CREATE TRIGGER zzz_enforce_walk_request_pre_dispatch_state BEFORE INSERT OR UPDATE OF dispatch_state, smart_dispatch_state, walker_id ON public.walk_requests FOR EACH ROW EXECUTE FUNCTION enforce_walk_request_pre_dispatch_state()', 'O')),
+  actual as (
+    select t.tgname::text, pg_catalog.pg_get_triggerdef(t.oid) as def, t.tgenabled::text as enabled
+    from pg_catalog.pg_trigger t where t.tgrelid = v_table and not t.tgisinternal),
+  diff as ((select 'missing ' || tgname from (select * from expected except select * from actual) m)
+           union all
+           (select 'unexpected ' || tgname from (select * from actual except select * from expected) u))
+  select string_agg(d, '; ' order by d) into v_diff from diff as x(d);
+  if v_diff is not null then
+    raise exception 'C1b precondition: walk_requests triggers differ from the reviewed state: %', v_diff;
+  end if;
+  with expected(fn, src_md5) as (values
+    ('set_walk_request_scheduler_defaults', '5536489e9792465b343265b7e3508ed6'),
+    ('enforce_walk_request_pre_dispatch_state', '320d768dc52b83028bdb16f03ec4bb8a'),
+    ('guard_profile_privileged_columns', '9f66dd133c3d74d5795e2cff09cbd50c')),
+  actual as (
+    select p.proname::text as fn, md5(p.prosrc) as src_md5 from pg_catalog.pg_proc p
+    where p.pronamespace = 'public'::regnamespace and not p.prosecdef
+      and pg_catalog.pg_get_userbyid(p.proowner) = 'postgres'
+      and p.proname in ('set_walk_request_scheduler_defaults', 'enforce_walk_request_pre_dispatch_state', 'guard_profile_privileged_columns')),
+  diff as ((select 'missing/changed ' || fn from (select * from expected except select * from actual) m)
+           union all
+           (select 'unexpected ' || fn from (select * from actual except select * from expected) u))
+  select string_agg(d, '; ' order by d) into v_diff from diff as x(d);
+  if v_diff is not null then
+    raise exception 'C1b precondition: trigger functions differ from the reviewed state: %', v_diff;
+  end if;
+
+  -- is_admin() relies on profiles.role being server-managed: the Hotfix A profiles guard must
+  -- be installed and enabled, and no auth.users trigger may derive profiles from signup data.
+  if (select count(*) from pg_catalog.pg_trigger t
+      where t.tgrelid = 'public.profiles'::regclass and t.tgname = 'zzz_profiles_guard_privileged_columns'
+        and t.tgenabled = 'O'
+        and t.tgfoid = 'public.guard_profile_privileged_columns()'::regprocedure
+        and pg_catalog.pg_get_triggerdef(t.oid) = 'CREATE TRIGGER zzz_profiles_guard_privileged_columns BEFORE INSERT OR UPDATE ON public.profiles FOR EACH ROW EXECUTE FUNCTION guard_profile_privileged_columns()') <> 1 then
+    raise exception 'C1b precondition: profiles privilege guard missing, disabled or changed';
+  end if;
+  if exists (select 1 from pg_catalog.pg_trigger where tgrelid = 'auth.users'::regclass and not tgisinternal) then
+    raise exception 'C1b precondition: unexpected trigger on auth.users';
+  end if;
+
+  -- Trusted execution paths: the only SECURITY DEFINER functions that write walk_requests are
+  -- the reviewed dispatch functions, owned by postgres and executable only by service_role;
+  -- no definer function with dynamic SQL is executable by anon/authenticated; every
+  -- function that writes walk_requests is owned by postgres.
+  with expected(fn, owner, acl, src_md5) as (values
+    ('accept_dispatch_attempt(uuid,uuid,uuid)', 'postgres', '{postgres=X/postgres,service_role=X/postgres}', '0081e87f4eccdd99cbc858ba506387d3'),
+    ('advance_dispatch_request(uuid,integer)',  'postgres', '{postgres=X/postgres,service_role=X/postgres}', '01ff1dfda6bbc7d7caf6efabda4b96c3')),
+  actual as (
+    select p.oid::regprocedure::text as fn, pg_catalog.pg_get_userbyid(p.proowner)::text as owner, p.proacl::text as acl, md5(p.prosrc) as src_md5
+    from pg_catalog.pg_proc p
+    where p.prosecdef and p.prosrc ~* '(update|insert[[:space:]]+into|delete[[:space:]]+from)[[:space:]]+(public\.)?"?walk_requests'),
+  diff as ((select 'missing/changed ' || fn from (select * from expected except select * from actual) m)
+           union all
+           (select 'unexpected ' || fn from (select * from actual except select * from expected) u))
+  select string_agg(d, '; ' order by d) into v_diff from diff as x(d);
+  if v_diff is not null then
+    raise exception 'C1b precondition: SECURITY DEFINER walk_requests writers differ from the reviewed state: %', v_diff;
+  end if;
+  select string_agg(p.oid::regprocedure::text, ', ') into v_diff
+  from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+  where p.prosecdef and p.prorettype <> 'event_trigger'::regtype and p.prosrc ~* 'execute[[:space:]]'
+    and n.nspname not in ('pg_catalog', 'information_schema', 'auth', 'storage', 'realtime', 'vault', 'extensions',
+                          'graphql', 'graphql_public', 'pgbouncer', 'supabase_functions', 'net', 'cron', 'pgsodium')
+    and (pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') or pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE'));
+  if v_diff is not null then
+    raise exception 'C1b precondition: API-executable SECURITY DEFINER functions with dynamic SQL: %', v_diff;
+  end if;
+  if exists (select 1 from pg_catalog.pg_proc p
+             where p.prosrc ~* '(update|insert[[:space:]]+into|delete[[:space:]]+from)[[:space:]]+(public\.)?"?walk_requests'
+               and pg_catalog.pg_get_userbyid(p.proowner) <> 'postgres') then
+    raise exception 'C1b precondition: a walk_requests writer function is not owned by postgres';
+  end if;
 end $$;
 
 -- ---------------------------------------------------------------------------
@@ -243,7 +353,87 @@ end;
 $function$;
 
 -- ---------------------------------------------------------------------------
--- 4. Postconditions
+-- 4. Ownership guard: client_id / walker_id / selected_walker_id are server-managed.
+-- ---------------------------------------------------------------------------
+create function public.guard_walk_request_ownership()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $function$
+declare
+  v_uid uuid;
+begin
+  -- Trusted server roles. Decided by current_user (the executing database role), never by
+  -- JWT claims. SECURITY DEFINER functions run as their owner: only the reviewed
+  -- postgres-owned dispatch functions write walk_requests, and only service_role may execute
+  -- them (pinned by the preconditions).
+  if current_user in ('service_role', 'postgres', 'supabase_admin') then
+    return new;
+  end if;
+
+  v_uid := (select auth.uid());
+  if v_uid is null then
+    raise exception using errcode = '42501', message = 'walk_requests: caller identity required';
+  end if;
+
+  if tg_op = 'INSERT' then
+    if new.client_id is distinct from v_uid then
+      raise exception using errcode = '42501', message = 'walk_requests: client_id must be the caller';
+    end if;
+    if new.walker_id is not null or new.selected_walker_id is not null then
+      raise exception using errcode = '42501', message = 'walk_requests: provider assignment is server-managed';
+    end if;
+    return new;
+  end if;
+
+  -- UPDATE (also the DO UPDATE half of upserts). Same-value writes pass.
+  if new.client_id is distinct from old.client_id then
+    raise exception using errcode = '42501', message = 'walk_requests: client_id is immutable';
+  end if;
+
+  if new.walker_id is not distinct from old.walker_id
+     and new.selected_walker_id is not distinct from old.selected_walker_id then
+    return new;
+  end if;
+
+  -- Admins (profiles.role = 'admin'; role is server-managed by the Hotfix A profiles guard).
+  if public.is_admin() then
+    return new;
+  end if;
+
+  if new.walker_id is distinct from old.walker_id then
+    raise exception using errcode = '42501', message = 'walk_requests: provider assignment is server-managed';
+  end if;
+
+  -- selected_walker_id: only the provider already assigned to an accepted booking may record
+  -- itself (accept-dispatch follow-up). The assignment comes from OLD (set by dispatch), not
+  -- from the caller's values; walker_id cannot change here, so the payout recipient
+  -- (walker_id, else selected_walker_id) is unaffected.
+  if not (old.walker_id = v_uid
+          and old.status = 'accepted'
+          and new.walker_id = v_uid
+          and new.selected_walker_id = v_uid) then
+    raise exception using errcode = '42501', message = 'walk_requests: selected_walker_id is server-managed';
+  end if;
+  return new;
+end;
+$function$;
+
+revoke all on function public.guard_walk_request_ownership() from public, anon, authenticated;
+
+-- Fires after trg_walk_request_scheduler_defaults and zzz_enforce_walk_request_pre_dispatch_state
+-- (BEFORE row triggers fire in name order), so it checks the final NEW row.
+create trigger zzz_walk_requests_guard_ownership
+  before insert or update on public.walk_requests
+  for each row execute function public.guard_walk_request_ownership();
+
+-- API roles must not attach their own triggers to walk_requests (a trigger named after the
+-- guard could rewrite NEW once the guard has run). No application path uses this privilege.
+revoke trigger on public.walk_requests from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------------
+-- 5. Postconditions
 -- ---------------------------------------------------------------------------
 do $$
 declare
@@ -313,5 +503,50 @@ begin
   if (select count(*) from pg_catalog.pg_proc
       where pronamespace = 'public'::regnamespace and proname = 'find_client_booking_overlaps') <> 1 then
     raise exception 'C1b postcondition: expected exactly 1 find_client_booking_overlaps overload';
+  end if;
+
+  -- Ownership guard function: reviewed body, invoker, empty search_path, no API EXECUTE.
+  select pg_catalog.pg_get_userbyid(p.proowner) as owner, p.prosecdef, l.lanname, p.proconfig,
+         md5(p.prosrc) as src_md5, p.proacl::text as acl,
+         (select count(*) from pg_catalog.pg_proc where proname = 'guard_walk_request_ownership') as overloads into r
+  from pg_catalog.pg_proc p join pg_catalog.pg_language l on l.oid = p.prolang
+  where p.oid = 'public.guard_walk_request_ownership()'::regprocedure;
+  if r.owner <> 'postgres' or r.prosecdef or r.lanname <> 'plpgsql' or r.overloads <> 1
+     or r.proconfig is distinct from array['search_path=""']
+     or r.src_md5 <> '39794ae7ffd78148350e07f560c30189' then
+    raise exception 'C1b postcondition: unexpected guard_walk_request_ownership (owner=% secdef=% lang=% config=% body=%)',
+      r.owner, r.prosecdef, r.lanname, r.proconfig, r.src_md5;
+  end if;
+  if r.acl is distinct from '{postgres=X/postgres,service_role=X/postgres}' then
+    raise exception 'C1b postcondition: guard_walk_request_ownership ACL %', r.acl;
+  end if;
+
+  -- walk_requests triggers: the reviewed two plus the guard, all enabled; the guard is the last
+  -- BEFORE row trigger for INSERT and for UPDATE.
+  with expected(tgname, def, enabled) as (values
+    ('trg_walk_request_scheduler_defaults',
+     'CREATE TRIGGER trg_walk_request_scheduler_defaults BEFORE INSERT OR UPDATE ON public.walk_requests FOR EACH ROW EXECUTE FUNCTION set_walk_request_scheduler_defaults()', 'O'),
+    ('zzz_enforce_walk_request_pre_dispatch_state',
+     'CREATE TRIGGER zzz_enforce_walk_request_pre_dispatch_state BEFORE INSERT OR UPDATE OF dispatch_state, smart_dispatch_state, walker_id ON public.walk_requests FOR EACH ROW EXECUTE FUNCTION enforce_walk_request_pre_dispatch_state()', 'O'),
+    ('zzz_walk_requests_guard_ownership',
+     'CREATE TRIGGER zzz_walk_requests_guard_ownership BEFORE INSERT OR UPDATE ON public.walk_requests FOR EACH ROW EXECUTE FUNCTION guard_walk_request_ownership()', 'O')),
+  actual as (
+    select t.tgname::text, pg_catalog.pg_get_triggerdef(t.oid) as def, t.tgenabled::text as enabled
+    from pg_catalog.pg_trigger t where t.tgrelid = v_table and not t.tgisinternal),
+  diff as ((select 'missing ' || tgname from (select * from expected except select * from actual) m)
+           union all
+           (select 'unexpected ' || tgname from (select * from actual except select * from expected) u))
+  select string_agg(d, '; ' order by d) into v_diff from diff as x(d);
+  if v_diff is not null then
+    raise exception 'C1b postcondition: walk_requests triggers differ from the reviewed result: %', v_diff;
+  end if;
+  if (select max(t.tgname collate "C") from pg_catalog.pg_trigger t
+      where t.tgrelid = v_table and not t.tgisinternal
+        and (t.tgtype & 1) = 1 and (t.tgtype & 2) = 2 and (t.tgtype & (4 | 16)) <> 0) <> 'zzz_walk_requests_guard_ownership' then
+    raise exception 'C1b postcondition: ownership guard is not the last BEFORE row trigger';
+  end if;
+  if pg_catalog.has_table_privilege('anon', v_table, 'TRIGGER') or pg_catalog.has_table_privilege('authenticated', v_table, 'TRIGGER')
+     or not pg_catalog.has_table_privilege('authenticated', v_table, 'SELECT, INSERT, UPDATE, DELETE') then
+    raise exception 'C1b postcondition: unexpected walk_requests privileges for the API roles';
   end if;
 end $$;

@@ -16,6 +16,16 @@
 //     X10 drift: column-level grant on walk_requests     -> precondition aborts
 //     X11 a session holds a lock on walk_requests        -> aborts with lock timeout within the 5s bound
 //     X12 a session holds a lock on dispatch_attempts    -> completes or aborts within the bound, never hangs
+//     X14 failure right after the ownership guard trigger is created -> full rollback (no guard left)
+//     X15 drift: unexpected trigger on walk_requests     -> precondition aborts
+//     X16 drift: an existing walk_requests trigger disabled -> precondition aborts
+//     X17 drift: a walk_requests trigger function body   -> precondition aborts
+//     X18 drift: guard function already exists           -> precondition aborts
+//     X19 drift: accept_dispatch_attempt executable by authenticated -> precondition aborts
+//     X20 drift: new SECURITY DEFINER walk_requests writer (canary)  -> precondition aborts
+//     X21 drift: API-executable SECURITY DEFINER dynamic SQL -> precondition aborts
+//     X22 drift: profiles privilege guard disabled       -> precondition aborts
+//     X23 drift: trigger on auth.users                   -> precondition aborts
 //   after state (REGLI_SECURITY_LAB_C1B=after):
 //     X13 re-running the applied migration aborts at the preconditions, nothing changes
 
@@ -46,7 +56,7 @@ test('Hotfix C1b migration atomicity and drift gates', async (t) => {
     assert.equal(snapshot(), base, 'database security state changed')
     assert.equal(psqlOk(L, "select current_setting('lock_timeout') || '/' || current_setting('statement_timeout');"), '0/0', 'SET LOCAL leaked')
   }
-  const withDrift = (drift: string) => psql(L, `begin;\n${drift}\n${sql}\ncommit;\n`, { write: true })
+  const withDrift = (drift: string, user?: 'supabase_admin') => psql(L, `begin;\n${drift}\n${sql}\ncommit;\n`, { write: true, ...(user ? { user } : {}) })
 
   if (mode === 'after') {
     await t.test('X13 re-running the applied migration aborts at the preconditions, nothing changes', () => {
@@ -63,6 +73,21 @@ test('Hotfix C1b migration atomicity and drift gates', async (t) => {
     assert.notEqual(r.code, 0)
     assert.match(r.stderr, /c1b sabotage X1/)
     assert.doesNotMatch(r.stderr, /C1b (pre|post)condition/)
+    unchanged()
+  })
+
+  await t.test('X14 failure right after the ownership guard is created rolls back the whole file', () => {
+    const anchor = 'for each row execute function public.guard_walk_request_ownership();\n'
+    assert.equal(sql.split(anchor).length, 2, 'guard trigger statement not found exactly once')
+    const sabotaged = sql.replace(anchor, `${anchor}do $x$ begin
+  if (select count(*) from pg_trigger where tgname = 'zzz_walk_requests_guard_ownership') <> 1 then raise exception 'guard not created'; end if;
+  raise exception 'c1b sabotage X14';
+end $x$;\n`)
+    const r = psql(L, `begin;\n${sabotaged}\ncommit;\n`, { write: true })
+    assert.notEqual(r.code, 0)
+    assert.match(r.stderr, /c1b sabotage X14/)
+    assert.equal(psqlOk(L, "select count(*) from pg_proc where proname = 'guard_walk_request_ownership';"), '0')
+    assert.equal(psqlOk(L, "select count(*) from pg_trigger where tgname = 'zzz_walk_requests_guard_ownership';"), '0')
     unchanged()
   })
 
@@ -87,6 +112,25 @@ test('Hotfix C1b migration atomicity and drift gates', async (t) => {
       /C1b precondition: walk_requests RLS is not enabled\+forced/],
     ['X10 drift: column-level grant on walk_requests', `grant update (notes) on public.walk_requests to anon;`,
       /C1b precondition: column-level grants exist on the booking tables/],
+    ['X15 drift: unexpected trigger on walk_requests', `create trigger zzzz_lab_c1b_extra before update on public.walk_requests for each row execute function public.set_walk_request_scheduler_defaults();`,
+      /C1b precondition: walk_requests triggers differ from the reviewed state: unexpected zzzz_lab_c1b_extra/],
+    ['X16 drift: an existing walk_requests trigger disabled', `alter table public.walk_requests disable trigger zzz_enforce_walk_request_pre_dispatch_state;`,
+      /C1b precondition: walk_requests triggers differ from the reviewed state: missing zzz_enforce_walk_request_pre_dispatch_state; unexpected zzz_enforce_walk_request_pre_dispatch_state/],
+    ['X17 drift: a walk_requests trigger function body', `do $x$ declare d text := pg_get_functiondef('public.set_walk_request_scheduler_defaults()'::regprocedure);
+      begin execute replace(d, '$function$', E'$function$\\n'); end $x$;`,
+    /C1b precondition: trigger functions differ from the reviewed state: missing\/changed set_walk_request_scheduler_defaults/],
+    ['X18 drift: guard function already exists', `create function public.guard_walk_request_ownership() returns trigger language plpgsql as $f$ begin return new; end $f$;`,
+      /C1b precondition: ownership guard function or trigger already exists/],
+    ['X19 drift: accept_dispatch_attempt executable by authenticated', `grant execute on function public.accept_dispatch_attempt(uuid, uuid, uuid) to authenticated;`,
+      /C1b precondition: SECURITY DEFINER walk_requests writers differ from the reviewed state: missing\/changed accept_dispatch_attempt/],
+    ['X20 drift: new SECURITY DEFINER walk_requests writer (canary)', `create function public.lab_c1b_canary(p uuid) returns void language sql security definer set search_path = '' as $f$ update public.walk_requests set walker_id = null where id = p $f$;
+      revoke all on function public.lab_c1b_canary(uuid) from public, anon, authenticated;`,
+      /C1b precondition: SECURITY DEFINER walk_requests writers differ from the reviewed state: unexpected lab_c1b_canary\(uuid\)/],
+    ['X21 drift: API-executable SECURITY DEFINER dynamic SQL', `create function public.lab_c1b_dyn(q text) returns void language plpgsql security definer set search_path = '' as $f$ begin execute q; end $f$;
+      grant execute on function public.lab_c1b_dyn(text) to authenticated;`,
+      /C1b precondition: API-executable SECURITY DEFINER functions with dynamic SQL: lab_c1b_dyn\(text\)/],
+    ['X22 drift: profiles privilege guard disabled', `alter table public.profiles disable trigger zzz_profiles_guard_privileged_columns;`,
+      /C1b precondition: profiles privilege guard missing, disabled or changed/],
   ]
   for (const [name, drift, expected] of drifts) {
     await t.test(`${name} aborts the migration, nothing applied`, () => {
@@ -96,6 +140,14 @@ test('Hotfix C1b migration atomicity and drift gates', async (t) => {
       unchanged()
     })
   }
+
+  await t.test('X23 drift: trigger on auth.users aborts the migration, nothing applied', () => {
+    const r = withDrift(`create function public.lab_c1b_signup() returns trigger language plpgsql as $f$ begin return new; end $f$;
+      create trigger lab_c1b_signup after insert on auth.users for each row execute function public.lab_c1b_signup();`, 'supabase_admin')
+    assert.notEqual(r.code, 0, 'migration must fail')
+    assert.match(r.stderr, /C1b precondition: unexpected trigger on auth.users/)
+    unchanged()
+  })
 
   for (const [name, rel, mustTimeout] of [['X11 walk_requests', 'public.walk_requests', true], ['X12 dispatch_attempts', 'public.dispatch_attempts', false]] as const) {
     await t.test(`${name}: a conflicting lock is bounded by the 5s lock_timeout`, async () => {

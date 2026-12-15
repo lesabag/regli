@@ -1,5 +1,6 @@
 - fn find_client_booking_overlaps(uuid,timestamp with time zone,integer) | secdef=true owner=postgres cfg=search_path=public anon=false auth=true svc=true md5=c584b01a526fbe42feac1212193a0ae0
 + fn find_client_booking_overlaps(uuid,timestamp with time zone,integer) | secdef=false owner=postgres cfg=search_path=public, pg_temp anon=false auth=true svc=true md5=e762f6d264bd01aea9e24776676672c9
++ fn guard_walk_request_ownership() | secdef=false owner=postgres cfg=search_path="" anon=false auth=false svc=true md5=39794ae7ffd78148350e07f560c30189
 - policy walk_requests Clients can view their own walk requests | PERMISSIVE SELECT roles=authenticated using=((client_id = auth.uid()) OR is_admin() OR (EXISTS ( SELECT 1
 -    FROM profiles p
 -   WHERE ((p.id = auth.uid()) AND (p.role = 'walker'::text))))) check=-
@@ -20,3 +21,4 @@
 +   WHERE ((da.request_id = walk_requests.id) AND (da.walker_id = ( SELECT auth.uid() AS uid)) AND (da.status = 'pending'::dispatch_attempt_status) AND (da.expires_at > now()))))) check=-
 + policy walk_requests wr_walker_select | PERMISSIVE SELECT roles=authenticated using=(walker_id = ( SELECT auth.uid() AS uid)) check=-
 + policy walk_requests wr_walker_update | PERMISSIVE UPDATE roles=authenticated using=(walker_id = ( SELECT auth.uid() AS uid)) check=(walker_id = ( SELECT auth.uid() AS uid))
++ trigger walk_requests zzz_walk_requests_guard_ownership | CREATE TRIGGER zzz_walk_requests_guard_ownership BEFORE INSERT OR UPDATE ON public.walk_requests FOR EACH ROW EXECUTE FUNCTION guard_walk_request_ownership()

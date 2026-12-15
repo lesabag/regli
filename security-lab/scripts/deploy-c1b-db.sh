@@ -16,7 +16,7 @@ umask 077
 EXPECTED_REF="proexrcjtijepaiupvqp"
 MIGRATION="2026121501_security_c1b_authenticated_booking_access.sql"
 VERSION="2026121501"
-EXPECTED_SHA="7ac6418a8db95ac855862dca2d5f90b8f00f2f69c59c59bdba1eb0ace7f1337f"
+EXPECTED_SHA="aa17f6bb5387efba4ffb1c7d5b13355c0c746914ddd4549322ecd0fda5f0b9d8"
 EXPECTED_MATCHED=102
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 LAB="$REPO/security-lab"
@@ -165,7 +165,8 @@ for k in idle_in_xact locks_strong_on_dispatch_attempts locks_strong_on_walk_req
   grep -qx "$k | 0" "$OUT/locks.txt" || fail "lock contention: $(grep "^$k" "$OUT/locks.txt")"
 done
 ok "no strong locks on walk_requests / dispatch_attempts, no long or idle-in-transaction sessions"
-echo "  note: DROP/ALTER POLICY need a brief AccessExclusiveLock on walk_requests;"
+echo "  note: DROP/ALTER POLICY need a brief AccessExclusiveLock on walk_requests (CREATE TRIGGER a"
+echo "        ShareRowExclusiveLock);"
 echo "        the migration aborts (lock_timeout 5s) rather than queueing behind live traffic."
 
 if [[ $EXECUTE != 1 ]]; then

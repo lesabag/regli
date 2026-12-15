@@ -3,6 +3,8 @@ api role privileged membership | none
 column grants dispatch_attempts | 0
 column grants dispatch_candidates | 0
 column grants walk_requests | 0
+definer dynamic sql api-executable | none
+definer walk_requests writers | accept_dispatch_attempt(uuid,uuid,uuid) owner=postgres acl={postgres=X/postgres,service_role=X/postgres} src_md5=0081e87f4eccdd99cbc858ba506387d3; advance_dispatch_request(uuid,integer) owner=postgres acl={postgres=X/postgres,service_role=X/postgres} src_md5=01ff1dfda6bbc7d7caf6efabda4b96c3
 dependent policy notifications Authenticated users can insert notifications | public INSERT expr_md5=a01ab0e1724e823335c2718103b280fc
 dependent policy ratings ratings_insert | public INSERT expr_md5=c468feb64cc8fc4307c8e4c6e2970da7
 dependent policy walker_tips walker_tips_insert_own_completed_walks | public INSERT expr_md5=779e83bac147877a9b3c9bd5b407f02e
@@ -49,4 +51,13 @@ tblpriv walk_requests anon | DELETE,INSERT,REFERENCES,SELECT,TRIGGER,TRUNCATE,UP
 tblpriv walk_requests authenticated | DELETE,INSERT,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE
 tblpriv walk_requests public | none
 tblpriv walk_requests service_role | DELETE,INSERT,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE
+trigger count auth.users | 0
+trigger fn enforce_walk_request_pre_dispatch_state | postgres secdef=false lang=plpgsql cfg=NULL src_md5=320d768dc52b83028bdb16f03ec4bb8a acl={=X/postgres,postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}
+trigger fn guard_profile_privileged_columns | postgres secdef=false lang=plpgsql cfg=search_path="" src_md5=9f66dd133c3d74d5795e2cff09cbd50c acl={postgres=X/postgres,service_role=X/postgres}
+trigger fn guard_walk_request_ownership | absent
+trigger fn set_walk_request_scheduler_defaults | postgres secdef=false lang=plpgsql cfg=NULL src_md5=5536489e9792465b343265b7e3508ed6 acl={=X/postgres,postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}
+trigger order walk_requests before-row | trg_walk_request_scheduler_defaults,zzz_enforce_walk_request_pre_dispatch_state
+trigger profiles zzz_profiles_guard_privileged_columns | enabled=O def_md5=97fbb7565b37ae081aeb2b5a5f985024
+trigger walk_requests trg_walk_request_scheduler_defaults | enabled=O def_md5=94991c2ae0bee31547e6d44ec610dba7
+trigger walk_requests zzz_enforce_walk_request_pre_dispatch_state | enabled=O def_md5=31c533da67bebfcac8c930387b260a98
 view active_dispatch_offers | postgres opts=security_barrier=true def_md5=53e19c080cb8a47363cee26f4b2b8440

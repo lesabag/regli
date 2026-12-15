@@ -1,0 +1,34 @@
+# HISTORICAL EVIDENCE (not read by any suite): checkpoint f123a08, C1b policies WITHOUT the ownership
+# guard, recorded by an earlier version of c1b-ownership.lab.ts (case ids differ from the current
+# suite). Shows the ownership exploits that motivated the guard; superseded by c1b-ownership-after.txt.
+# C1b ownership / assignment integrity, post-C1b WITHOUT an ownership guard (current design).
+# Lab-verified, synthetic data only. O = attack/consequence, T = trusted paths.
+O01-walker-reads-victim-profile-before HIDDEN
+O02-assigned-walker-rewrites-client_id MODIFIED
+O03-walker-reads-victim-profile-after READABLE
+O04-victim-sees-original-clients-booking VISIBLE
+O05-original-client-loses-booking LOST
+O06-walker-rates-victim-client INSERTED
+O07-assigned-walker-changes-selected_walker_id MODIFIED
+O08-assigned-walker-reassigns-walker_id UNCHANGED
+O09-walker2-reads-open-booking-before HIDDEN
+O10-client-assigns-arbitrary-walker MODIFIED
+O11-walker2-gains-access-to-booking VISIBLE
+O12-injected-job-in-walker-job-list LISTED
+O13-client-reads-walker-gps-of-injected-job READABLE
+O14-client-rates-arbitrary-walker INSERTED
+O15-client-creates-tip-record-for-arbitrary-walker INSERTED
+O16-client-reassigns-accepted-booking MODIFIED
+O17-original-walker-loses-access LOST
+O18-client-inserts-booking-with-arbitrary-walker INSERTED
+O19-walker2-sees-inserted-booking VISIBLE
+O20-client-changes-selected_walker_id MODIFIED
+O21-selected-walker-gains-access HIDDEN
+O22-client-inserts-booking-for-another-client NOT_INSERTED
+O23-client-gives-away-own-booking UNCHANGED
+T01-admin-assigns-walker OK
+T02-service-unassigns-walker OK
+T03-service-creates-booking-with-preferred-walker OK
+T04-dispatch-rpc-assigns-walker OK
+T05-walker-accept-follow-up-sets-selected-self OK
+T06-client-inserts-own-unassigned-booking OK

@@ -1,6 +1,7 @@
 # Hotfix C1b, after state. Lab-verified, synthetic data only.
 # Providers reach only assigned bookings and pending unexpired offers; overlap RPC answers only
-# for the caller / admin / service. F cases (C2 scope) and N01 (pre-existing) are unchanged.
+# for the caller / admin / service. F01/F02 (ownership) are contained by the ownership guard.
+# STILL VULNERABLE after C1b (C2 scope / pre-existing, not containment results): F03-F05 MODIFIED, N01.
 U01-walker-lists-unrelated-bookings EMPTY
 U02-walker-reads-booking-of-another-walker EMPTY
 U03-client-lists-open-paid-bookings EMPTY
@@ -36,8 +37,8 @@ S06-sql-assigned-walker-reassigns UNCHANGED
 S07-sql-overlap-other-client DENIED
 S08-sql-anon-overlap DENIED
 S09-attacker-phases-db-diff UNCHANGED
-F01-assigned-walker-rewrites-client MODIFIED
-F02-client-assigns-own-booking-to-any-walker MODIFIED
+F01-assigned-walker-rewrites-client UNCHANGED
+F02-client-assigns-own-booking-to-any-walker UNCHANGED
 F03-client-edits-own-price-and-payment-status MODIFIED
 F04-assigned-walker-edits-financial-columns MODIFIED
 F05-assigned-walker-sets-lifecycle-status MODIFIED

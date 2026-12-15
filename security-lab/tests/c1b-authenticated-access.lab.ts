@@ -314,11 +314,12 @@ select 'ROW:' || count(*) from public.find_client_booking_overlaps('${C.overlap.
     record('S09-attacker-phases-db-diff', s0 === dbSnapshot() ? 'UNCHANGED' : 'CHANGED')
   })
 
-  // ------------------------------------------------------------------ integrity boundary (C2)
-  // Column-level integrity is NOT part of C1b: rows a participant may update can still have
-  // their financial / assignment / lifecycle columns changed. Recorded in both modes so the
-  // remaining risk is explicit (expected MODIFIED before and after; fixed by C2).
-  await t.test('F financial / assignment integrity boundary (C2 scope, unchanged by C1b)', async () => {
+  // ------------------------------------------------------------------ integrity boundary
+  // F01/F02 (booking relationship: client_id, walker_id, selected_walker_id) are contained by
+  // the C1b ownership guard: MODIFIED before, UNCHANGED after (full matrix in
+  // c1b-ownership.lab.ts). F03-F05 (financial and lifecycle columns) are NOT part of C1b and
+  // stay MODIFIED after C1b: remaining risk, fixed by C2.
+  await t.test('F ownership (C1b guard) and financial / lifecycle integrity boundary (C2 scope)', async () => {
     let r = await patch(W1, R.reclient, { client_id: attacker.id }, `&walker_id=eq.${W1.id}`)
     record('F01-assigned-walker-rewrites-client', field(R.reclient, 'client_id') === C.reclient.id ? 'UNCHANGED' : 'MODIFIED', `http ${r.status}`)
     r = await patch(C.finClient, R.finClient, { walker_id: W2.id, selected_walker_id: W2.id }, `&client_id=eq.${C.finClient.id}`)

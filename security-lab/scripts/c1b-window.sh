@@ -27,6 +27,10 @@ select k, v from (
   union all select 'ratings created', count(*)::text from public.ratings where created_at >= '$S' and created_at < '$E'
   union all select 'accepted requests with walker assigned (updated in window)', count(*)::text from public.walk_requests where status = 'accepted' and walker_id is not null and updated_at >= '$S' and updated_at < '$E'
   union all select 'accept follow-up applied (selected_walker_id = walker_id, accepted, updated in window)', count(*)::text from public.walk_requests where status = 'accepted' and selected_walker_id = walker_id and updated_at >= '$S' and updated_at < '$E'
+  -- Ownership guard health: an accepted booking whose selected_walker_id differs from walker_id
+  -- means the accept follow-up did not land (guard rejections themselves are logged by Postgres
+  -- as SQLSTATE 42501 'walk_requests: ...'; check the database logs for that text).
+  union all select 'accepted with selected_walker_id <> walker_id (updated in window)', count(*)::text from public.walk_requests where status = 'accepted' and selected_walker_id is distinct from walker_id and updated_at >= '$S' and updated_at < '$E'
   union all select 'provider arrived / started / completed in window', (select count(*) from public.walk_requests where provider_arrived_at >= '$S' and provider_arrived_at < '$E')::text || ' / ' ||
       (select count(*) from public.walk_requests where service_started_at >= '$S' and service_started_at < '$E')::text || ' / ' ||
       (select count(*) from public.walk_requests where service_completed_at >= '$S' and service_completed_at < '$E')::text
