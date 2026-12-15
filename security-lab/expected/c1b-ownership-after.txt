@@ -1,7 +1,7 @@
 # C1b ownership / assignment integrity, AFTER C1b (policies + ownership guard zzz_walk_requests_guard_ownership).
 # Lab-verified, synthetic data only; every outcome is read back from the database after the attempt.
-# O = attack attempt or consequence, S = SQL-level tampering as authenticated, T = legitimate flow.
-# NOT contained (remaining, see docs/hotfix-c1b-release.md): O06 / O15 manufactured ratings (ratings_insert does
+# O = attack attempt or consequence, S = SQL-level tampering as authenticated, N = NULL safety, T = legitimate flow.
+# NOT contained (remaining, C2 — Rating Integrity, see docs/hotfix-c1b-release.md): O06 / O15 manufactured ratings (ratings_insert does
 # not bind to_user_id to the booking counterparty; participants can self-complete = C2 F05).
 O01-walker-reads-victim-profile-before HIDDEN
 O02-assigned-walker-rewrites-client_id UNCHANGED
@@ -86,3 +86,18 @@ T19-client-upserts-own-booking OK
 T20-client-cancels-own-booking OK
 T21-postgres-sql-assigns-walker OK
 T22-admin-identity-is-admin OK
+N00-actors-see-target-rows ALL_VISIBLE
+N01-client-sets-selected-on-unassigned-booking UNCHANGED
+N02-client-clears-preferred-provider-open-booking UNCHANGED
+N03-client-clears-selected-accepted-unassigned UNCHANGED
+N04-client-sets-selected-self-accepted-unassigned UNCHANGED
+N05-client-clears-selected-null-status UNCHANGED
+N06-assigned-walker-clears-selected-accepted UNCHANGED
+N07-assigned-walker-clears-selected-null-status UNCHANGED
+N08-assigned-walker-sets-self-null-status UNCHANGED
+N09-assigned-walker-sets-self-accepted-legit OK
+N10-client-clears-selected-with-completion-and-payment UNCHANGED
+N11-client-upsert-clears-selected UNCHANGED
+N12-client-upsert-sets-selected-self UNCHANGED
+N13-payout-recipient-accepted-unassigned-after-self-select NONE
+N14-payout-fallback-after-clear ORIGINAL

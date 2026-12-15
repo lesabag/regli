@@ -5,7 +5,7 @@ Status: **implemented and lab-tested on branch `fix/security-p0-c1b-authenticate
 NOT merged, NOT deployed.** Production deployment needs separate, explicit approval.
 
 Migration: `supabase/migrations/2026121501_security_c1b_authenticated_booking_access.sql`
-(sha256 `aa17f6bb5387efba4ffb1c7d5b13355c0c746914ddd4549322ecd0fda5f0b9d8`; database only; no
+(sha256 `4e3e21fd74456f4a300697b64033286e52d4879095b5b3541bc2ce8269ebbdf8`; database only; no
 Edge Function, app, cron, credential, Stripe/PayMe or iOS change).
 
 ## 1. Vulnerabilities (revalidated read-only on production, 2026-12-15)
@@ -78,7 +78,23 @@ PostgREST).
 | ordinary user | `client_id = auth.uid()`, `walker_id` and `selected_walker_id` NULL | `client_id`, `walker_id` unchanged; `selected_walker_id` unchanged, except `:= auth.uid()` when OLD `walker_id = auth.uid()` and OLD `status = 'accepted'` and NEW `walker_id = auth.uid()` (accept follow-up) |
 | `is_admin()` | as ordinary user | `client_id` unchanged; `walker_id` / `selected_walker_id` free |
 
-Same-value writes pass (`IS DISTINCT FROM`); upserts run both halves. Rejections raise SQLSTATE
+Same-value writes pass (`IS DISTINCT FROM`); upserts run both halves.
+
+NULL safety: every authorization check is NULL-safe. The accept follow-up exception is a positive
+check `(old.walker_id = uid AND old.status = 'accepted' AND new.walker_id = uid AND
+new.selected_walker_id = uid) IS NOT TRUE -> reject`. The first version (commit 70f2e0d) wrote
+it as `IF NOT (...)`, which fails open when an operand is NULL (`NOT NULL` is NULL and `IF NULL`
+does not raise). Lab-reproduced against 70f2e0d (`expected/c1b-ownership-null-70f2e0d.txt`):
+clients cleared or self-assigned `selected_walker_id` on accepted-unassigned / NULL-status
+bookings (N03-N05, N10, N11; N13: payout fallback resolved to the client itself), and assigned
+walkers cleared it (N06, N07) or self-set it on a NULL-status booking (N08). `status` is
+nullable and its CHECK accepts NULL. Fixed before any deployment; N01-N14 are permanent
+regression cases. The other checks were reviewed: INSERT / `client_id` / `walker_id` use `IS
+DISTINCT FROM` / `IS NOT NULL`; `is_admin()` is `EXISTS` (never NULL); a NULL `auth.uid()` is
+rejected first; the overlap RPC check is NULL-safe (`uid IS NULL OR (p_client_id IS DISTINCT
+FROM uid AND NOT is_admin())`); RLS treats a NULL predicate as deny. The migration's own
+precondition / postcondition gates were also converted to fail closed (`IS NOT TRUE`, `IS NOT
+FALSE`, `IS DISTINCT FROM`). Rejections raise SQLSTATE
 42501 (`walk_requests: client_id must be the caller` / `client_id is immutable` / `provider
 assignment is server-managed` / `selected_walker_id is server-managed` / `caller identity
 required`); PostgREST returns 403 and the whole statement (including any status / payment
@@ -207,6 +223,7 @@ Consumers of `walk_requests` for authenticated users (current source):
 Newly blocked by C1b (vulnerable before, contained after; persisted state verified after every
 attempt):
 - V1-V9 cross-tenant access: U01-U08, U10-U27, S01-S09, RT01-RT04 (`expected/c1b-*.txt`).
+- NULL-safety cases N01-N08, N10-N12 (fail-open in the first guard version, contained now).
 - V10 ownership (formerly F01/F02, now contained): assigned walker rewrites `client_id`
   (O02, O29, O31, S11, F01); client assigns a walker by UPDATE / INSERT / upsert (O11, O19,
   O26, O27, O30, S10, F02); client reassigns an accepted booking (O17); client sets
@@ -226,10 +243,13 @@ dropping or replacing triggers/functions, `session_replication_role`, role switc
 S03, S07-S09).
 
 Remaining (NOT contained; not security-containment results):
-- Manufactured ratings (O06, O15 INSERTED after C1b): `ratings_insert` checks that the author is
-  a participant of a completed booking, but not that `to_user_id` is the other participant, and
-  participants can mark their own booking completed (F05). Any participant of a completed
-  booking can rate any user. Pre-existing; not an ownership-column issue; C2.
+- **C2 — Rating Integrity** (O06, O15 INSERTED after C1b; not fixed in C1b): `ratings_insert`
+  checks that the author is a participant of a completed booking, but not that `to_user_id` is
+  the other participant of that booking, and participants can mark their own booking completed
+  (F05). Any participant of a completed booking can rate any user (reputation manipulation of
+  arbitrary providers / clients). Fix direction (C2): bind `to_user_id` to the counterparty
+  (`client_id` <-> `walker_id`), one rating per author per booking, completion only through
+  server-validated transitions.
 - F03 / F04: clients and assigned providers can change `price`, `amount`, `walker_earnings`,
   `payment_status`, etc. on rows they may update. F05: lifecycle `status` (e.g. `completed`).
   C2 / Hotfix B; C1b is not financial integrity protection.
@@ -286,7 +306,7 @@ Runners: `security-lab/scripts/run-c1b.sh` (all suites, before + after) and
 - After C1b: they are rejected, and the legitimate flows are identical
   (`expected/c1b-after.txt`, `expected/c1b-realtime-after.txt`).
 - Ownership before/after matrix: `c1b-ownership.lab.ts` (`expected/c1b-ownership-before.txt`,
-  `expected/c1b-ownership-after.txt`; O/S/T cases, persisted state read back after every
+  `expected/c1b-ownership-after.txt`; O/S/N/T cases (N = NULL safety), persisted state read back after every
   attempt; SQL-level cases use a rolled-back lab-only probe role that is a member of
   authenticated only).
 - Atomicity, drift gates and lock bounds: `c1b-migration-atomicity.lab.ts` (X1-X23; X14 fails

@@ -57,6 +57,8 @@
 --             Hotfix A), except that the provider already assigned to an accepted booking
 --             may record itself as selected_walker_id (the accept-dispatch follow-up;
 --             accept_dispatch_attempt already sets the same value). Unchanged values pass.
+--             Authorization checks are NULL-safe (IS DISTINCT FROM / IS NOT TRUE): a NULL
+--             operand never authorizes a change.
 --   Upserts run both halves (INSERT rules on the proposed row, UPDATE rules on the merge).
 --   TRIGGER on walk_requests is revoked from PUBLIC/anon/authenticated so API roles cannot
 --   attach a trigger that runs after the guard.
@@ -111,12 +113,12 @@ begin
   if v_table is null or v_att is null or v_cand is null then
     raise exception 'C1b precondition: walk_requests / dispatch_attempts / dispatch_candidates missing';
   end if;
-  if not (select relrowsecurity and relforcerowsecurity and pg_catalog.pg_get_userbyid(relowner) = 'postgres'
-          from pg_catalog.pg_class where oid = v_table) then
+  if (select relrowsecurity and relforcerowsecurity and pg_catalog.pg_get_userbyid(relowner) = 'postgres'
+      from pg_catalog.pg_class where oid = v_table) is not true then
     raise exception 'C1b precondition: walk_requests RLS is not enabled+forced or owner is not postgres';
   end if;
   if exists (select 1 from pg_catalog.pg_class where oid in (v_att, v_cand)
-             and (not relrowsecurity or pg_catalog.pg_get_userbyid(relowner) <> 'postgres')) then
+             and (relrowsecurity and pg_catalog.pg_get_userbyid(relowner) = 'postgres') is not true) then
     raise exception 'C1b precondition: dispatch_attempts / dispatch_candidates RLS disabled or unexpected owner';
   end if;
   if exists (select 1 from pg_catalog.pg_attribute where attrelid in (v_table, v_att, v_cand) and attnum > 0 and attacl is not null) then
@@ -173,9 +175,9 @@ begin
          md5(p.prosrc) as src_md5, p.proacl::text as acl into r
   from pg_catalog.pg_proc p join pg_catalog.pg_language l on l.oid = p.prolang
   where p.oid = v_fn;
-  if r.owner <> 'postgres' or not r.prosecdef or r.lanname <> 'sql'
-     or r.proconfig is distinct from array['search_path=public']
-     or r.src_md5 <> 'c584b01a526fbe42feac1212193a0ae0' then
+  if (r.owner <> 'postgres' or not r.prosecdef or r.lanname <> 'sql'
+      or r.proconfig is distinct from array['search_path=public']
+      or r.src_md5 <> 'c584b01a526fbe42feac1212193a0ae0') is not false then
     raise exception 'C1b precondition: unexpected find_client_booking_overlaps (owner=% secdef=% lang=% config=% body=%)',
       r.owner, r.prosecdef, r.lanname, r.proconfig, r.src_md5;
   end if;
@@ -410,10 +412,12 @@ begin
   -- itself (accept-dispatch follow-up). The assignment comes from OLD (set by dispatch), not
   -- from the caller's values; walker_id cannot change here, so the payout recipient
   -- (walker_id, else selected_walker_id) is unaffected.
-  if not (old.walker_id = v_uid
-          and old.status = 'accepted'
-          and new.walker_id = v_uid
-          and new.selected_walker_id = v_uid) then
+  -- Positive authorization, NULL-safe: any NULL operand (unassigned booking, NULL status,
+  -- clearing to NULL) makes the conjunction NULL, and IS NOT TRUE rejects it.
+  if (old.walker_id = v_uid
+      and old.status = 'accepted'
+      and new.walker_id = v_uid
+      and new.selected_walker_id = v_uid) is not true then
     raise exception using errcode = '42501', message = 'walk_requests: selected_walker_id is server-managed';
   end if;
   return new;
@@ -442,7 +446,7 @@ declare
   v_diff  text;
   r       record;
 begin
-  if not (select relrowsecurity and relforcerowsecurity from pg_catalog.pg_class where oid = v_table) then
+  if (select relrowsecurity and relforcerowsecurity from pg_catalog.pg_class where oid = v_table) is not true then
     raise exception 'C1b postcondition: walk_requests RLS is not enabled+forced';
   end if;
 
@@ -490,10 +494,10 @@ begin
          pg_catalog.pg_get_function_result(p.oid) as result into r
   from pg_catalog.pg_proc p join pg_catalog.pg_language l on l.oid = p.prolang
   where p.oid = v_fn;
-  if r.owner <> 'postgres' or r.prosecdef or r.lanname <> 'plpgsql' or r.provolatile <> 's'
-     or r.proconfig is distinct from array['search_path=public, pg_temp']
-     or r.src_md5 <> 'e762f6d264bd01aea9e24776676672c9'
-     or r.result <> 'TABLE(request_id uuid, scheduled_for timestamp with time zone, service_type text, booking_timing text, recurring_booking_id uuid)' then
+  if (r.owner <> 'postgres' or r.prosecdef or r.lanname <> 'plpgsql' or r.provolatile <> 's'
+      or r.proconfig is distinct from array['search_path=public, pg_temp']
+      or r.src_md5 <> 'e762f6d264bd01aea9e24776676672c9'
+      or r.result <> 'TABLE(request_id uuid, scheduled_for timestamp with time zone, service_type text, booking_timing text, recurring_booking_id uuid)') is not false then
     raise exception 'C1b postcondition: unexpected find_client_booking_overlaps (owner=% secdef=% lang=% vol=% config=% body=%)',
       r.owner, r.prosecdef, r.lanname, r.provolatile, r.proconfig, r.src_md5;
   end if;
@@ -511,9 +515,9 @@ begin
          (select count(*) from pg_catalog.pg_proc where proname = 'guard_walk_request_ownership') as overloads into r
   from pg_catalog.pg_proc p join pg_catalog.pg_language l on l.oid = p.prolang
   where p.oid = 'public.guard_walk_request_ownership()'::regprocedure;
-  if r.owner <> 'postgres' or r.prosecdef or r.lanname <> 'plpgsql' or r.overloads <> 1
-     or r.proconfig is distinct from array['search_path=""']
-     or r.src_md5 <> '39794ae7ffd78148350e07f560c30189' then
+  if (r.owner <> 'postgres' or r.prosecdef or r.lanname <> 'plpgsql' or r.overloads <> 1
+      or r.proconfig is distinct from array['search_path=""']
+      or r.src_md5 <> '0ff6f25d4737244c1c4a8d723cc9bb3e') is not false then
     raise exception 'C1b postcondition: unexpected guard_walk_request_ownership (owner=% secdef=% lang=% config=% body=%)',
       r.owner, r.prosecdef, r.lanname, r.proconfig, r.src_md5;
   end if;
@@ -542,7 +546,7 @@ begin
   end if;
   if (select max(t.tgname collate "C") from pg_catalog.pg_trigger t
       where t.tgrelid = v_table and not t.tgisinternal
-        and (t.tgtype & 1) = 1 and (t.tgtype & 2) = 2 and (t.tgtype & (4 | 16)) <> 0) <> 'zzz_walk_requests_guard_ownership' then
+        and (t.tgtype & 1) = 1 and (t.tgtype & 2) = 2 and (t.tgtype & (4 | 16)) <> 0) is distinct from 'zzz_walk_requests_guard_ownership' then
     raise exception 'C1b postcondition: ownership guard is not the last BEFORE row trigger';
   end if;
   if pg_catalog.has_table_privilege('anon', v_table, 'TRIGGER') or pg_catalog.has_table_privilege('authenticated', v_table, 'TRIGGER')

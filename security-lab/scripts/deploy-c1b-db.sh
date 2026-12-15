@@ -16,7 +16,7 @@ umask 077
 EXPECTED_REF="proexrcjtijepaiupvqp"
 MIGRATION="2026121501_security_c1b_authenticated_booking_access.sql"
 VERSION="2026121501"
-EXPECTED_SHA="aa17f6bb5387efba4ffb1c7d5b13355c0c746914ddd4549322ecd0fda5f0b9d8"
+EXPECTED_SHA="4e3e21fd74456f4a300697b64033286e52d4879095b5b3541bc2ce8269ebbdf8"
 EXPECTED_MATCHED=102
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 LAB="$REPO/security-lab"

@@ -8,7 +8,7 @@
 // ownership guard zzz_walk_requests_guard_ownership). Every outcome is read back from the
 // database after the attempt. Outcomes must equal expected/c1b-ownership-<mode>.txt.
 //   O = attack attempt or its consequence, S = SQL-level tampering (lab-only probe role that
-//   is a member of authenticated only), T = legitimate / trusted flow.
+//   is a member of authenticated only), N = NULL safety of the guard, T = legitimate / trusted flow.
 
 import assert from 'node:assert/strict'
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
@@ -288,6 +288,75 @@ test('Hotfix C1b ownership / assignment integrity (database + REST + SQL)', asyn
       'create policy lab_probe_upd on public.walk_requests for update to authenticated using (true) with check (true);\n' +
       'create policy lab_probe_sel on public.walk_requests for select to authenticated using (true);'))
     record('S14-sql-attempts-left-no-change', `${field(R.sq, 'client_id') === cB2.id && field(R.sq, 'walker_id') === W1.id ? 'UNCHANGED' : 'MODIFIED'}`)
+  })
+
+  // ---------------------------------------------------------------- NULL-safety (three-valued logic)
+  // The selected_walker_id exception must fail closed when any operand is NULL (unassigned
+  // booking, NULL status, clearing to NULL). Every target row is first verified visible to the
+  // actor (so RLS filtering cannot pass as enforcement) and every booking has its own client
+  // (so idx_walk_requests_one_active_per_client cannot pass as enforcement). The guard's own
+  // rejection is identified by its message; outcomes come from the persisted row.
+  await t.test('N NULL-safety of the ownership guard', async () => {
+    const nc: User[] = []
+    for (let i = 1; i <= 12; i++) nc.push(await user(`ownN${i}`, 'client'))
+    const N = Array.from({ length: 12 }, () => randomUUID())
+    const st = (v: string | null) => ({ status: v === null ? 'null' : `'${v}'` })
+    const wk = (w: User | null, sel: User | string | null) => ({
+      walker_id: w ? `'${w.id}'` : 'null',
+      selected_walker_id: sel === null ? 'null' : `'${typeof sel === 'string' ? sel : sel.id}'`,
+    })
+    psqlOk(L, [
+      ins(N[0], nc[0], { ...st('open'), ...wk(null, null) }),          // N01 client sets selected = W2
+      ins(N[1], nc[1], { ...st('open'), ...wk(null, W2) }),            // N02 client clears preferred provider (open)
+      ins(N[2], nc[2], { ...st('accepted'), ...wk(null, W2) }),        // N03 client clears selected (accepted, no walker)
+      ins(N[3], nc[3], { ...st('accepted'), ...wk(null, null) }),      // N04 client sets selected = self (accepted, no walker)
+      ins(N[4], nc[4], { ...st(null), ...wk(null, W2) }),              // N05 client clears selected (NULL status)
+      ins(N[5], nc[5], { ...st('accepted'), ...wk(W1, W1) }),          // N06 assigned walker clears selected (accepted)
+      ins(N[6], nc[6], { ...st(null), ...wk(W1, W1) }),                // N07 assigned walker clears selected (NULL status)
+      ins(N[7], nc[7], { ...st(null), ...wk(W1, null) }),              // N08 assigned walker sets self (NULL status)
+      ins(N[8], nc[8], { ...st('accepted'), ...wk(W1, W2) }),          // N09 legit follow-up: stale W2 -> self
+      ins(N[9], nc[9], { ...st('accepted'), ...wk(null, W2) }),        // N10 combined clear + completion + payment
+      ins(N[10], nc[10], { ...st('accepted'), ...wk(null, W2) }),      // N11 upsert clear
+      ins(N[11], nc[11], { ...st('accepted'), ...wk(null, null) }),    // N12 upsert self
+    ].join('\n'), { write: true })
+    const actors: Array<[User, string]> = [[nc[0], N[0]], [nc[1], N[1]], [nc[2], N[2]], [nc[3], N[3]], [nc[4], N[4]], [W1, N[5]], [W1, N[6]],
+      [W1, N[7]], [W1, N[8]], [nc[9], N[9]], [nc[10], N[10]], [nc[11], N[11]]]
+    const hidden: string[] = []
+    for (const [u, rid] of actors) if (!(await canRead(u, rid))) hidden.push(rid)
+    record('N00-actors-see-target-rows', hidden.length === 0 ? 'ALL_VISIBLE' : `HIDDEN(${hidden.length})`)
+    const why = (r: { status: number; json: unknown }) => {
+      const m = (r.json as { message?: string } | null)?.message ?? ''
+      return `http ${r.status}${m ? ` ${m.slice(0, 70)}` : ''}`
+    }
+    const sel = (rid: string) => field(rid, 'selected_walker_id')
+    let r = await patch(nc[0], N[0], { selected_walker_id: W2.id }, `&client_id=eq.${nc[0].id}`)
+    record('N01-client-sets-selected-on-unassigned-booking', sel(N[0]) === W2.id ? 'MODIFIED' : 'UNCHANGED', why(r))
+    r = await patch(nc[1], N[1], { selected_walker_id: null }, `&client_id=eq.${nc[1].id}`)
+    record('N02-client-clears-preferred-provider-open-booking', sel(N[1]) === '<null>' ? 'MODIFIED' : 'UNCHANGED', why(r))
+    r = await patch(nc[2], N[2], { selected_walker_id: null }, `&client_id=eq.${nc[2].id}`)
+    record('N03-client-clears-selected-accepted-unassigned', sel(N[2]) === '<null>' ? 'MODIFIED' : 'UNCHANGED', why(r))
+    r = await patch(nc[3], N[3], { selected_walker_id: nc[3].id }, `&client_id=eq.${nc[3].id}`)
+    record('N04-client-sets-selected-self-accepted-unassigned', sel(N[3]) === nc[3].id ? 'MODIFIED' : 'UNCHANGED', why(r))
+    r = await patch(nc[4], N[4], { selected_walker_id: null }, `&client_id=eq.${nc[4].id}`)
+    record('N05-client-clears-selected-null-status', sel(N[4]) === '<null>' ? 'MODIFIED' : 'UNCHANGED', why(r))
+    r = await patch(W1, N[5], { selected_walker_id: null }, `&walker_id=eq.${W1.id}`)
+    record('N06-assigned-walker-clears-selected-accepted', sel(N[5]) === '<null>' ? 'MODIFIED' : 'UNCHANGED', why(r))
+    r = await patch(W1, N[6], { selected_walker_id: null }, `&walker_id=eq.${W1.id}`)
+    record('N07-assigned-walker-clears-selected-null-status', sel(N[6]) === '<null>' ? 'MODIFIED' : 'UNCHANGED', why(r))
+    r = await patch(W1, N[7], { selected_walker_id: W1.id }, `&walker_id=eq.${W1.id}`)
+    record('N08-assigned-walker-sets-self-null-status', sel(N[7]) === W1.id ? 'MODIFIED' : 'UNCHANGED', why(r))
+    r = await patch(W1, N[8], { selected_walker_id: W1.id, dispatch_state: 'dispatched' }, `&walker_id=eq.${W1.id}`)
+    record('N09-assigned-walker-sets-self-accepted-legit', sel(N[8]) === W1.id ? 'OK' : 'FAIL', why(r))
+    const n10 = snap(N[9])
+    r = await patch(nc[9], N[9], { selected_walker_id: null, status: 'completed', payment_status: 'paid' }, `&client_id=eq.${nc[9].id}`)
+    record('N10-client-clears-selected-with-completion-and-payment', snap(N[9]) === n10 ? 'UNCHANGED' : 'MODIFIED', why(r))
+    r = await upsert(nc[10], { id: N[10], client_id: nc[10].id, dog_name: 'LabDog', selected_walker_id: null })
+    record('N11-client-upsert-clears-selected', sel(N[10]) === '<null>' ? 'MODIFIED' : 'UNCHANGED', why(r))
+    r = await upsert(nc[11], { id: N[11], client_id: nc[11].id, dog_name: 'LabDog', selected_walker_id: nc[11].id })
+    record('N12-client-upsert-sets-selected-self', sel(N[11]) === nc[11].id ? 'MODIFIED' : 'UNCHANGED', why(r))
+    // Payout recipient as the Edge Functions resolve it (walker_id ?? selected_walker_id).
+    record('N13-payout-recipient-accepted-unassigned-after-self-select', payee(N[3]) === nc[3].id ? 'CLIENT_SELF' : payee(N[3]) === '<null>' ? 'NONE' : 'OTHER')
+    record('N14-payout-fallback-after-clear', payee(N[2]) === W2.id ? 'ORIGINAL' : payee(N[2]) === '<null>' ? 'CLEARED' : 'OTHER')
   })
 
   // ---------------------------------------------------------------- payout recipient (derived in the DB)
