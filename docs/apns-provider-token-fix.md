@@ -1,7 +1,8 @@
 # APNs provider token reuse (fix for 429 TooManyProviderTokenUpdates)
 
-Status: implemented and tested in isolation on `fix/apns-provider-jwt-caching`. **Not deployed.**
-Production deployment needs explicit approval.
+Status: **deployed to production as `send-push-notification` v49 on 2026-12-15 at 09:41:03Z**,
+production QA **PASS**. See §9 for the release record and §10 for the QA evidence. This file
+originally described the change before deployment; §1–§8 are kept as reviewed.
 
 ## 1. Background: post-C1a QA (2026-12-14)
 
@@ -198,3 +199,107 @@ Steps:
   as the `customClass` in `Main.storyboard`.
 - **Verify:** an Xcode build stores `environment=sandbox, install_source=xcode_debug`; a
   TestFlight build stores `production` / `testflight`.
+
+## 9. Production release record (2026-12-15)
+
+Release model (Option B):
+- Production runs the exact v48 source plus this patch only.
+- The source is the pinned, production-only branch `release/send-push-apns-v48-jwt-cache` at
+  commit `517773a169db95c67a57e9e75fa2d146821f5132`, with annotated tag `send-push-v49`.
+- **Never merge that branch into `main`.**
+- Commit `130a615` (dispute notification guard) is on `main` but is **not** in production.
+
+| | |
+|---|---|
+| Function | `send-push-notification` **v49**, `verify_jwt=false` (v48 before) |
+| Deployed | 2026-12-15 09:41:03Z, once: `supabase functions deploy send-push-notification --project-ref proexrcjtijepaiupvqp --use-api --no-verify-jwt` |
+| Implementation | commit `39e9ca4` (this branch, on `main`) |
+| Unchanged | the other 27 Edge Functions, the 102 migrations, the Hotfix A / C0 / C1a state, crons and credentials |
+
+Deployment manifest (sha256 of the uploaded files). The production download after deploy was
+identical:
+
+```
+0fd2dfda1c12e761a91547f132707dd27796d0fcdf31e5c6c5b6a3fe6f0da122  send-push-notification/index.ts
+8dfd6d33fa0b6eaa0fa32f997090097f46a3ac8965c0854e4c8e4578159ebe8b  _shared/apnsProviderToken.ts
+d202cf7fe0362e18df99e3e617b84d866c906d05bf32c752f00cac82e86ab473  _shared/pushCopy.ts
+52c421e06aebc00bff6b112bbb147c2e413d592135aacf3a6801cfbd9132ee3a  _shared/pushDelivery.ts
+69bef6e4a301ed6847c2c5c2ef0545c2cf0ebdb4b487b38768735bebc018c782  _shared/pushNotifications.ts
+remote  https://deno.land/std@0.177.0/http/server.ts
+remote  https://esm.sh/@supabase/supabase-js@2.100.0
+```
+
+The v48 `index.ts` was sha256 `a0834ba92273b05fd97d6efb84e2f21fe584f2e77ed5fa76c0458b3cc5627133`.
+The three `_shared` modules are unchanged.
+
+### Pre-deployment validation
+- 24/24 new tests passed. Against v48 plus this patch, 12/12 handler tests passed.
+- The old v48 code reproduced the 429 failure (6 token-reuse tests fail).
+- Full suite: 205 tests, 192 passed, 11 failed (the known push-copy baseline), 2 skipped.
+- Offline `edge-runtime` v1.74.3 run of the bundled release: 25/25.
+  - A concurrent cold start created 4 workers, each with its own token and its own connection.
+    There were no 429 responses.
+
+### Deployment drift (intentional)
+- `main`'s `send-push-notification/index.ts` = production + `130a615`.
+- Redeploying `send-push-notification` from `main` would also ship `130a615`. Decide that
+  explicitly, or deploy from the release branch or tag.
+- The token-reuse tests in `npm test` fail if the caching is removed.
+
+## 10. Production QA (2026-12-15)
+
+Setup: the client used the existing TestFlight build with the app in the background. The
+provider used the web app.
+
+- **Only one full booking was tested in production, not three.** The back-to-back booking QA
+  has not been done.
+- The bookings created after deployment were:
+  - `34b904ce`, completed and paid. The provider accepted at 14:57:17Z, arrived at 14:57:31,
+    the client confirmed at 14:57:39, the service started at 14:57:44 and completed at 14:57:49,
+    and both sides rated.
+  - `b40334e6`, cancelled before acceptance.
+
+Client lifecycle pushes for `34b904ce` (send-push-notification logs):
+
+| Event (push type) | APNs | Provider token |
+|---|---|---|
+| accepted (`provider_on_the_way`) | 200 | generation 1, age 0 s (one cold start) |
+| arrived (`provider_arrived`) | 200 | same token, age 6 s |
+| started (`service_started`) | 200 | same token, age 18 s |
+| completed (`service_completed`) | 200 | same token, age 23 s |
+| rating (`five_star_rating`) | 200 | same token, age 44 s |
+
+**Push results:**
+- All 5 were accepted by APNs.
+- One JWT was reused for the whole lifecycle (1 token signed, by 1 runtime instance).
+- 0 × 429 TooManyProviderTokenUpdates and 0 provider-token errors (403).
+- 0 × 401 and 0 × 5xx out of 10 invocations.
+- 0 device tokens deleted.
+
+**Bells and walkers:**
+- The walker pushes (offer, client confirmation, payment, rating) were skipped: the walkers have
+  no native token because they used the web.
+- In-app bells worked. The only repeated bell is the existing `job_accepted` reuse for "service
+  started" (same as earlier QA). No duplicate push was sent.
+
+**Health:** booking, dispatch, payment, ratings, cron 29/33 and the health gates were healthy;
+the Hotfix A, C0 and C1a state was unchanged.
+
+**Device reception:** reception of all tested pushes on the native client was **confirmed by
+Lior** on the device. APNs 200 only proves acceptance.
+
+### Sign-off
+- **APNs v49: PASS** for the tested native client lifecycle.
+- **Hotfix C1a: signed off** for the completed security checks and the tested application flows.
+
+### Open items (tracked separately, not part of this release)
+1. **Security hardening (priority):** the network-error branch of send-push-notification logs
+   the fetch error message, which contains the full APNs URL including the device token. This
+   was already present in v48.
+2. `RegliBuildInfoPlugin` is not registered for Xcode development builds (§8). Fixing it needs a
+   native build.
+3. Native provider (walker) push QA.
+4. Back-to-back production booking QA.
+5. Hosted multi-isolate monitoring: tokens are cached per runtime instance and are not shared.
+6. The 11 existing push-copy test failures.
+7. The undeployed dispute notification change `130a615`.
