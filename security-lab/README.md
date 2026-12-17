@@ -29,6 +29,11 @@ scripts/verify-fingerprint.sh   lab / remote (read-only) / diff
 scripts/dump-baseline.sh        create or import the schema baseline (read-only on remote)
 scripts/scan-baseline.sh        fail-closed sensitive-content scan of a dump
 scripts/remote-readonly-query.sh  SELECT-only file against the linked project, in a READ ONLY transaction
+scripts/run-dispatch-timeout.sh dispatch timeout reliability: before -> staged push of 2026121701 -> locks ->
+                                seeded production cron job -> 2026121702 -> cron -> every existing suite
+scripts/stage-migrations.sh     sourceable: staged workdir without excluded migrations; dry-run parser
+scripts/deploy-dtr-db.sh        production gate for 2026121701 (step 1, staged) / 2026121702 (step 2); never
+                                run by the lab or the tests
 tests/_guard.ts                 safety layer used by every test
 tests/*.lab.ts                  node:test suites (run with the repo's existing runner)
 expected/                       recorded outcomes, approved migration checksums, reviewed allowlists
@@ -58,7 +63,7 @@ Every suite calls `lab(t)` from `tests/_guard.ts` before doing anything:
 | Exact loopback endpoint | API must be exactly `http://127.0.0.1:55321`; every request is built from that origin, redirects refused |
 | Keys | from `supabase status --workdir .work` only; HS256, signed with that stack's own secret, `iss=supabase-demo`, no project `ref`; kept in memory, never printed |
 | Connection identity before every write | per-setup random nonce in `security_lab.lab_instance`, file `.work/lab-instance` (0600). REST writes are preceded by a REST read of the nonce; SQL writes run in a psql session that first verifies the nonce on that same connection |
-| No external integrations | `sql/isolation.sql` must be empty (no cron jobs, DB webhooks, pg_net queue/responses, FDW servers, subscriptions, outbound extensions or functions calling them), checked at start and after the REST suite; edge runtime disabled |
+| No external integrations | `sql/isolation.sql` must be empty (no cron jobs except the reviewed local dispatch sweep `advance-dispatch` seeded by `run-dispatch-timeout.sh`, no DB webhooks, pg_net queue/responses, FDW servers, subscriptions, outbound extensions or functions calling them), checked at start and after the REST suite; edge runtime disabled |
 | Child processes | run with a scrubbed environment (PATH, HOME, TMPDIR, Docker vars only) |
 
 The JWT issuer is not treated as proof of isolation by itself. It is one check among

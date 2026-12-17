@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js'
+import { createServerClockFetch } from '../lib/serverClock'
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string
@@ -13,6 +14,10 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
     autoRefreshToken: true,
     detectSessionInUrl: true,
     flowType: 'pkce',
+  },
+  // Pass-through fetch that samples the server clock (HTTP Date) for offer countdowns.
+  global: {
+    fetch: createServerClockFetch((input, init) => fetch(input, init), supabaseUrl),
   },
 })
 

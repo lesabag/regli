@@ -1,0 +1,6 @@
+- fn accept_dispatch_attempt(uuid,uuid,uuid) | secdef=true owner=postgres cfg=search_path=public, pg_temp anon=false auth=false svc=true md5=0081e87f4eccdd99cbc858ba506387d3
++ fn accept_dispatch_attempt(uuid,uuid,uuid) | secdef=true owner=postgres cfg=search_path=public, pg_temp anon=false auth=false svc=true md5=3553e8abf210a5dbaf26b3959514f4f2
+- fn decline_dispatch_attempt(uuid,uuid,uuid,integer) | secdef=true owner=postgres cfg=search_path=public, pg_temp anon=false auth=false svc=true md5=db4f0cc030fe4ea902ace95d707c4cfa
++ fn decline_dispatch_attempt(uuid,uuid,uuid,integer) | secdef=true owner=postgres cfg=search_path=public, pg_temp anon=false auth=false svc=true md5=2177830850f719548cfebe1727e5481f
+- fn process_expired_dispatch_attempts(integer,integer) | secdef=true owner=postgres cfg=search_path=public, pg_temp anon=false auth=false svc=true md5=ec0a8e334eb401f1e6d53990fcb36272
++ fn process_expired_dispatch_attempts(integer,integer) | secdef=true owner=postgres cfg=search_path=public, pg_temp anon=false auth=false svc=true md5=7d6955c8ce3f7a21ec9d46c9e60f2780

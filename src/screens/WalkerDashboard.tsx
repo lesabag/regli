@@ -57,6 +57,7 @@ import { isLaunchEnabledProfileService } from '../lib/launchServices'
 import { formatBabysitterAgeRangeLabel, normalizeAgeRangeValue, type BabysitterAgeRange } from '../lib/dispatchRanking'
 import { getProviderEarnings, logPayoutSummary } from '../lib/payoutTruth'
 import { hasProviderIssue } from '../utils/completionReview'
+import { useOfferCountdown } from '../hooks/useDispatchOfferTimeouts'
 
 const REQUEST_TIMEOUT_SECONDS = 20
 type MenuPage = 'main' | 'settings' | 'history' | 'futureOrders' | 'earnings' | 'preferredCustomers' | 'insights'
@@ -2767,71 +2768,18 @@ export default function WalkerDashboard({
     return () => window.clearTimeout(id)
   }, [dashboardCardNotice])
 
-  const [countdown, setCountdown] = useState(REQUEST_TIMEOUT_SECONDS)
-  const countdownRef = useRef<ReturnType<typeof setInterval> | null>(null)
-  const trackedVisibleOfferKeyRef = useRef<string | null>(null)
-  const visibleOfferStartedAtRef = useRef<number | null>(null)
-  const timeoutFiredForOfferKeyRef = useRef<string | null>(null)
-
-  const clearCountdown = useCallback(() => {
-    if (countdownRef.current) {
-      clearInterval(countdownRef.current)
-      countdownRef.current = null
-    }
-  }, [])
-
-  useEffect(() => {
-    const isIncoming = flow.screenState === 'incoming_request' && topRequest
-    if (!isIncoming) {
-      clearCountdown()
-      trackedVisibleOfferKeyRef.current = null
-      visibleOfferStartedAtRef.current = null
-      timeoutFiredForOfferKeyRef.current = null
-      return
-    }
-
-    const visibleOfferKey = `${topRequest.id}:${topOffer?.id ?? 'none'}`
-
-    const computeRemaining = () => {
-      const startedAt = visibleOfferStartedAtRef.current ?? Date.now()
-      return Math.max(0, REQUEST_TIMEOUT_SECONDS - Math.floor((Date.now() - startedAt) / 1000))
-    }
-
-    if (visibleOfferKey !== trackedVisibleOfferKeyRef.current) {
-      clearCountdown()
-      trackedVisibleOfferKeyRef.current = visibleOfferKey
-      visibleOfferStartedAtRef.current = Date.now()
-      timeoutFiredForOfferKeyRef.current = null
-      setCountdown(REQUEST_TIMEOUT_SECONDS)
-
-      countdownRef.current = setInterval(() => {
-        const nextRemaining = computeRemaining()
-        setCountdown(nextRemaining)
-        if (nextRemaining <= 0 && timeoutFiredForOfferKeyRef.current !== visibleOfferKey) {
-          timeoutFiredForOfferKeyRef.current = visibleOfferKey
-          console.info('[WalkerDashboard] incoming offer timed out', {
-            request_id: topRequest.id,
-            attempt_id: topOffer?.id ?? null,
-          })
-          clearCountdown()
-          void flow.handleDecline(topRequest.id, 'timeout')
-        }
-      }, 1000)
-    } else {
-      setCountdown(computeRemaining())
-      if (computeRemaining() <= 0 && timeoutFiredForOfferKeyRef.current !== visibleOfferKey) {
-        timeoutFiredForOfferKeyRef.current = visibleOfferKey
-        console.info('[WalkerDashboard] incoming offer timed out', {
-          request_id: topRequest.id,
-          attempt_id: topOffer?.id ?? null,
-        })
-        clearCountdown()
-        void flow.handleDecline(topRequest.id, 'timeout')
-      }
-    }
-
-    return () => clearCountdown()
-  }, [flow.screenState, topRequest?.id, topOffer?.id, flow.handleDecline, clearCountdown, topRequest])
+  // Countdown from the server offer deadline (useDispatchOfferTimeouts: min(expires_at,
+  // offered_at + 20 s), anchored skew-safely to this device). Purely visual: the timeout is
+  // reported once per attempt by useWalkerFlow, and the server sweep enforces expiry even when
+  // this app is closed or in the background.
+  const isIncomingOffer = flow.screenState === 'incoming_request' && !!topRequest
+  const topOfferTimer = topRequest ? flow.offerTimers[topRequest.id] ?? null : null
+  const { secondsLeft: countdown, windowSeconds: countdownWindowSeconds, expired: incomingOfferExpired } = useOfferCountdown(
+    topOfferTimer,
+    isIncomingOffer,
+    REQUEST_TIMEOUT_SECONDS,
+    topOffer,
+  )
 
   const isActiveOrCompleted = flow.screenState === 'on_the_way' || flow.screenState === 'active' || flow.screenState === 'completed'
 
@@ -5904,12 +5852,12 @@ export default function WalkerDashboard({
                 </span>
               </div>
               <span style={{ ...countdownLabelStyle, color: countdown <= 5 ? '#EF4444' : '#F59E0B' }}>
-                {countdown}s
+                {incomingOfferExpired ? (isHebrew ? 'פג תוקף' : 'Expired') : `${countdown}s`}
               </span>
             </div>
 
             <div style={progressTrackStyle}>
-              <div style={{ ...progressFillStyle, width: `${(countdown / REQUEST_TIMEOUT_SECONDS) * 100}%` }} />
+              <div style={{ ...progressFillStyle, width: `${(countdown / countdownWindowSeconds) * 100}%` }} />
             </div>
 
             <div style={incomingMainCardStyle}>
@@ -5997,7 +5945,6 @@ export default function WalkerDashboard({
               <button
                 onClick={async () => {
                   await hapticMedium()
-                  clearCountdown()
                   void flow.handleDecline(topRequest.id)
                 }}
                 style={declineBtnStyle}
@@ -6006,10 +5953,13 @@ export default function WalkerDashboard({
               </button>
               <button
                 onClick={async () => {
+                  if (incomingOfferExpired) return
                   await hapticMedium()
                   void flow.handleAccept(topRequest.id)
                 }}
-                style={acceptBtnStyle}
+                disabled={incomingOfferExpired}
+                aria-disabled={incomingOfferExpired}
+                style={incomingOfferExpired ? { ...acceptBtnStyle, opacity: 0.45, cursor: 'not-allowed' } : acceptBtnStyle}
                 className="request-accept-btn"
               >
                 {isHebrew ? 'קבל' : 'Accept'}

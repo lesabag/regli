@@ -231,7 +231,10 @@ update public.walk_requests set dispatch_state = 'dispatched', smart_dispatch_st
     const sql = readFileSync(join(LAB_ROOT, 'sql', 'c0-predeploy.sql'), 'utf8').replace(/\n {2}-- cron:[\s\S]*?(?=\n {2}-- Hotfix A)/, '')
     assert.ok(!/cron\.job/.test(sql), 'cron clauses not removed')
     const lab = rows(psqlOk(L, sql))
-    const file = join(LAB_ROOT, 'expected', `c0-${mode === 'before' ? 'pre' : 'post'}deploy.txt`)
+    // After the dispatch timeout reliability migration (2026121701) the three replaced dispatch
+    // functions differ by exactly the reviewed bodies: expected/c0-postdeploy-after-dtr.txt.
+    const dtr = mode === 'after' && psqlOk(L, "select count(*) from supabase_migrations.schema_migrations where version = '2026121701';") === '1'
+    const file = join(LAB_ROOT, 'expected', `c0-${mode === 'before' ? 'pre' : 'post'}deploy${dtr ? '-after-dtr' : ''}.txt`)
     const expected = readFileSync(file, 'utf8').split('\n').filter((l) => l && !l.startsWith('cron '))
     assert.deepEqual(lab, expected)
   })

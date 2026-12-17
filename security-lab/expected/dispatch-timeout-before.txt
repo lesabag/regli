@@ -1,0 +1,30 @@
+# Dispatch timeout reliability, BEFORE 2026121701/02 (production state after C1b). Synthetic data only.
+# D = deterministic dispatch writer cases, S = concurrent stress ('*' = observed, not asserted: races of the
+# unfixed code are probabilistic; the counts are printed as diagnostics).
+D01-accept-expired-pending-attempt ACCEPTED
+D02-rank2-candidate-accepts-rank1-offer ACCEPTED
+D03-accept-with-other-bookings-attempt CROSS_BOOKING_WRITE
+D04-offered-walker-accepts-live-offer OK
+D05-accept-on-cancelled-booking REJECTED
+D06-late-decline-of-expired-offer ADVANCED_AS_DECLINE
+D07-stale-decline-after-sweep-live-next-offer NO_EFFECT
+D08-stale-decline-advances-booking ADVANCED_BY_STALE_ATTEMPT
+D09-decline-on-cancelled-booking ATTEMPT_CHANGED(1:rejected:W1)
+D10-decline-by-other-candidate REJECTED
+D11-explicit-decline-live-offer ADVANCED
+D12-sweep-cancels-expired-attempt-of-cancelled-booking CANCELLED
+D13-sweep-exhausts-last-candidate EXHAUSTED
+D14-sweep-advance-is-logged NOT_LOGGED
+D15-sweep-vs-locked-booking BLOCKED
+D16-locked-booking-advanced-on-next-run ADVANCED
+D17-late-decline-vs-sweep DEADLOCK
+S01-deadlocks *
+S02-session-errors *
+S03-accepted-after-expiry *
+S04-assigned-walker-not-offered *
+S05-state-invariants *
+# M: request patterns of the old and the new provider app through the real Edge handlers.
+M01-new-app-timeout-report-after-expiry ONE_NEXT_OFFER_AS_DECLINE
+M02-provider-20s-timeout-on-60s-scheduled-offer ADVANCED
+M03-old-app-accept-after-expiry ACCEPTED
+M04-accept-before-expiry OK

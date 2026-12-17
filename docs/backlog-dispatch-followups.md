@@ -1,0 +1,71 @@
+# Backlog: follow-ups recorded during dispatch timeout reliability (2026-12-17)
+
+Recorded only. None of these is implemented on `fix/dispatch-timeout-reliability`, and each needs
+its own approval before any work starts.
+
+## P0: Notification Security and subsequent-offer delivery
+
+Problem: only `start-dispatch` sends the `new_dispatch_offer` push, so only the **first** provider
+of a booking is notified. Offers created afterwards get no push: by a provider decline
+(`decline_dispatch_attempt` -> `advance_dispatch_request`), by a provider timeout report, or by
+the pg_cron sweep (`process_expired_dispatch_attempts`, every 5 s after 2026121702). A
+backgrounded or closed provider app only sees such an offer on its next poll or app open.
+
+Goals:
+* Every newly created valid dispatch offer can notify its intended provider, including offers
+  created by cron.
+* Recipients are authorized by the server only: the candidate at `rank = attempt_no` of a pending,
+  unexpired attempt. No client-chosen recipient, no client-side fan-out.
+* Idempotent delivery: at most one push per attempt id (for example a delivery ledger keyed by
+  attempt id, or an outbox row written in the same transaction as the attempt).
+* Stale-offer suppression: no push for an attempt that is no longer pending or already expired
+  when the sender runs.
+* Preserve APNs v49 JWT caching (provider token reuse, `send-push-notification` v49).
+* Stays inside the Notification Security workstream (P0, on hold).
+
+Do not implement now.
+
+## Cron history retention (`cron.job_run_details`)
+
+Facts (production, read-only, 2026-12-17):
+* `cron.log_run = on`, no retention job: ~810k rows / 448 MB.
+* At ~3.3k rows/day today. With `advance-dispatch` every 5 s: +17,280 rows/day, about 6x faster
+  growth, roughly 10 MB/day.
+
+To evaluate:
+* A configurable retention policy, 30 days by default: a daily pg_cron job deleting
+  `cron.job_run_details` rows older than the configured window, in bounded batches.
+* Preserve required security and operational evidence first: export or snapshot what the release
+  records rely on (deployment-window cron evidence for Hotfix A, C0, C1a, C1b and this release),
+  or exclude those windows from deletion.
+* Estimates to produce before approval: steady-state size at 30 days (~0.6M rows at the new rate,
+  roughly 300 MB), the one-time cleanup of the current backlog (delete cost, WAL volume, vacuum,
+  lock behaviour), and the daily job's own runtime.
+* Alternative to compare: `cron.log_run = off` for `advance-dispatch` only is not available per
+  job in pg_cron 1.6; any change to that setting is global and needs a separate review.
+
+Do not delete production history.
+
+## Supabase CLI v3 and observability
+
+Branch (when approved): `chore/supabase-cli-v3-observability`. Current CLI: 2.112.0.
+
+Evaluate:
+* CLI v3 compatibility with the existing gated deploy scripts (`deploy-*-db.sh`), the security
+  lab (`migration up --local`, `db push --local`, `--workdir`, dry-run output parsing, JSON
+  output of `migration list`, `functions list`, `backups list`).
+* PostgreSQL and Edge Function logs, including Connected Logs, for tracing request -> dispatch ->
+  attempt -> assignment -> completion without exposing customer data.
+* Deployment safety: staged single-migration pushes, dry-run fidelity, no implicit seed or role
+  pushes.
+* Least-privilege production access: read-only roles for audits and monitoring, scoped access
+  tokens, no secrets in logs.
+
+Do not upgrade the CLI now.
+
+## Scheduled first-offer server timeout (60 s): proposal only
+
+See `docs/dispatch-timeout-reliability.md`, section "Scheduled dispatch timeout". The intended
+provider response window is 20 s for ASAP and scheduled. Scheduled **first** offers are created
+with a 60 s server expiry (`run-scheduled-dispatch` `DISPATCH_TIMEOUT_SECONDS = 60`). The minimal
+change (Edge Function deploy, separate approval) is described there. Not changed.

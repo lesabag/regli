@@ -2,7 +2,13 @@
 -- could reach (or has queued a call to) an external integration, and the harness
 -- refuses to continue.
 select k, v from (
-  select 'cron_jobs' as k, count(*)::text as v from cron.job having count(*) > 0
+  -- The only tolerated job: the production dispatch expiry sweep 'advance-dispatch' with its
+  -- reviewed, byte-identical command (seeded by run-dispatch-timeout.sh). It only calls
+  -- public.process_expired_dispatch_attempts, which the outbound_caller probe below covers.
+  -- Any other job, or any change to that command, fails isolation.
+  select 'cron_jobs' as k, count(*)::text as v from cron.job
+  where not (jobname = 'advance-dispatch' and md5(command) = '73037ef453edc5996abaf99c5f41751a')
+  having count(*) > 0
   union all
   select 'db_webhook_hooks', count(*)::text from supabase_functions.hooks having count(*) > 0
   union all

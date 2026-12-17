@@ -16,6 +16,9 @@ import { getProviderEarnings } from '../lib/payoutTruth'
 import { PaymentService } from '../payments/PaymentService'
 import type { SellerStatus } from '../payments/types'
 import i18n from '../i18n'
+import { useDispatchOfferTimeouts, type OfferTimeoutReport } from './useDispatchOfferTimeouts'
+import { parseServerTimestampMs } from '../lib/dispatchOfferDeadline'
+import { estimatedServerNowMs } from '../lib/serverClock'
 
 interface CapacitorAppState {
   isActive: boolean
@@ -440,7 +443,38 @@ export function useWalkerFlow(profileId: string, profileName: string) {
   const [error, setError] = useState<string | null>(null)
   const [successMessage, setSuccessMessage] = useState<string | null>(null)
 
-  const [declinedIds, setDeclinedIds] = useState<Set<string>>(new Set())
+  // Offers this provider declined or let time out, keyed by attempt id (value: request id).
+  // Per attempt, not per booking: a later attempt for the same booking (re-dispatch) stays
+  // visible, and a late callback for an old attempt cannot hide a newer one.
+  const [declinedOffers, setDeclinedOffers] = useState<ReadonlyMap<string, string>>(new Map())
+  const addDeclinedOffer = useCallback((attemptId: string, requestId: string) => {
+    setDeclinedOffers((prev) => {
+      if (prev.get(attemptId) === requestId) return prev
+      const next = new Map(prev)
+      next.set(attemptId, requestId)
+      return next
+    })
+  }, [])
+
+  // Offer timing is tracked by attempt id, independently of activeOffers: the server drops an
+  // expired offer from active_dispatch_offers and C1b RLS hides the booking, but the timeout
+  // must still be reported for that exact attempt. The server sweep advances regardless.
+  const reportOfferTimeoutRef = useRef<(report: OfferTimeoutReport) => void>(() => {})
+  const offerExpiredRef = useRef<(attemptId: string, requestId: string) => void>(() => {})
+  const assignedRequestIds = useMemo(() => new Set(myJobs.map((job) => job.id)), [myJobs])
+  const offerTimeouts = useDispatchOfferTimeouts({
+    offers: activeOffers,
+    assignedRequestIds,
+    onTimeout: (report) => reportOfferTimeoutRef.current(report),
+    onExpired: (attemptId, requestId) => offerExpiredRef.current(attemptId, requestId),
+  })
+  const {
+    timers: offerTimers,
+    getAttemptId: getOfferAttemptId,
+    isAttemptExpired: isOfferAttemptExpired,
+    markHandled: markOfferHandled,
+    isTimeoutRemoval: isOfferTimeoutRemoval,
+  } = offerTimeouts
 
   const [ratingsReceived, setRatingsReceived] = useState<RatingRow[]>([])
   const [ratingsGiven, setRatingsGiven] = useState<RatingRow[]>([])
@@ -690,12 +724,15 @@ export function useWalkerFlow(profileId: string, profileName: string) {
     })
   }, [sendPushEvent])
 
-  const clearRetainedIncomingOffer = useCallback((requestId?: string | null) => {
+  // attemptId given: clear only if the retained offer is that attempt (a newer attempt for the
+  // same booking is kept).
+  const clearRetainedIncomingOffer = useCallback((requestId?: string | null, attemptId?: string | null) => {
     if (!requestId) {
       retainedIncomingOfferRef.current = null
       return
     }
-    if (retainedIncomingOfferRef.current?.request_id === requestId) {
+    const retained = retainedIncomingOfferRef.current
+    if (retained?.request_id === requestId && (!attemptId || retained.id === attemptId)) {
       retainedIncomingOfferRef.current = null
     }
   }, [])
@@ -1064,8 +1101,12 @@ export function useWalkerFlow(profileId: string, profileName: string) {
   }, [walletData, pendingFromJobs, totalAdjustments])
 
   const visibleOpenJobs = useMemo(
-    () => openJobs.filter((j) => !declinedIds.has(j.id)),
-    [openJobs, declinedIds],
+    () =>
+      openJobs.filter((j) => {
+        const offer = activeOffers.find((o) => o.request_id === j.id)
+        return !(offer && declinedOffers.has(offer.id))
+      }),
+    [openJobs, activeOffers, declinedOffers],
   )
 
   const screenState: WalkerScreenState = useMemo(() => {
@@ -1271,7 +1312,10 @@ export function useWalkerFlow(profileId: string, profileName: string) {
     const selectFields =
       'id, client_id, walker_id, selected_walker_id, status, service_type, dog_name, dog_count, location, address, notes, created_at, price, duration_minutes, platform_fee, walker_earnings, payment_status, paid_at, stripe_payment_intent_id, provider_arrived_at, client_arrival_confirmed_at, service_started_at, service_completed_at, booking_timing, scheduled_for, dispatch_state, smart_dispatch_state, client:profiles!walk_requests_client_id_fkey(id, full_name, avatar_url)'
 
-    const now = new Date().toISOString()
+    // Server-clock estimate: a device clock that is ahead must not filter out live offers (the
+    // offer view itself only returns unexpired attempts).
+    const nowServerMs = estimatedServerNowMs()
+    const now = new Date(nowServerMs).toISOString()
     let acceptedJobsFromAttempts: WalkRequestRow[] = []
 
     const { data: offersData, error: offersErr } = await supabase
@@ -1289,7 +1333,7 @@ export function useWalkerFlow(profileId: string, profileName: string) {
     }
 
     let offers = ((offersData as DispatchOfferRow[] | null) ?? []).filter(
-      (offer) => !declinedIds.has(offer.request_id),
+      (offer) => !declinedOffers.has(offer.id),
     )
 
     if (offers.length > 0) {
@@ -1437,10 +1481,10 @@ export function useWalkerFlow(profileId: string, profileName: string) {
       const pendingAttempts = attempts.filter(
         (attempt) =>
           attempt.status === 'pending' &&
-          new Date(attempt.expires_at).getTime() > Date.now() &&
+          (parseServerTimestampMs(attempt.expires_at) ?? 0) > nowServerMs &&
           candidateByAttempt.has(`${attempt.request_id}:${attempt.attempt_no}`) &&
           !currentOfferKeys.has(`${attempt.request_id}:${attempt.attempt_no}`) &&
-          !declinedIds.has(attempt.request_id),
+          !declinedOffers.has(attempt.id),
       )
       const acceptedAttempts = attempts.filter(
         (attempt) =>
@@ -1668,7 +1712,10 @@ export function useWalkerFlow(profileId: string, profileName: string) {
 
     let mergedOffers = offers
     const retainedIncomingOffer = retainedIncomingOfferRef.current
-    if (retainedIncomingOffer && !declinedIds.has(retainedIncomingOffer.request_id)) {
+    if (retainedIncomingOffer && (declinedOffers.has(retainedIncomingOffer.id) || isOfferAttemptExpired(retainedIncomingOffer.id))) {
+      // Declined, or its countdown ended: never keep showing it as an incoming offer.
+      clearRetainedIncomingOffer(retainedIncomingOffer.request_id, retainedIncomingOffer.id)
+    } else if (retainedIncomingOffer) {
       const hasFreshOffer = offers.some((offer) => offer.id === retainedIncomingOffer.id)
       const retainedAssignedToMe = newMine.some((job) => job.id === retainedIncomingOffer.request_id)
 
@@ -1706,7 +1753,7 @@ export function useWalkerFlow(profileId: string, profileName: string) {
 
     mergedOffers = mergedOffers.filter(
       (offer, index, self) =>
-        !declinedIds.has(offer.request_id) &&
+        !declinedOffers.has(offer.id) &&
         self.findIndex((candidate) => candidate.id === offer.id) === index,
     )
 
@@ -1728,8 +1775,10 @@ export function useWalkerFlow(profileId: string, profileName: string) {
     const prev = prevOfferIdsRef.current
 
     if (prev.size > 0) {
+      const declinedRequestIds = new Set(declinedOffers.values())
       for (const id of prev) {
-        if (!newOfferIds.has(id) && !myJobIds.has(id) && !declinedIds.has(id)) {
+        // An offer that left because it timed out was not "taken by someone else".
+        if (!newOfferIds.has(id) && !myJobIds.has(id) && !declinedRequestIds.has(id) && !isOfferTimeoutRemoval(id)) {
           setTakenNotice(true)
           break
         }
@@ -1771,12 +1820,64 @@ export function useWalkerFlow(profileId: string, profileName: string) {
 
     fetchAllInFlightRef.current = run
     await run
-  }, [profileId, declinedIds, clearRetainedIncomingOffer])
+  }, [profileId, declinedOffers, clearRetainedIncomingOffer, isOfferTimeoutRemoval, isOfferAttemptExpired])
 
   const fetchAllRef = useRef(fetchAll)
   const isDocumentVisibleRef = useRef(isDocumentVisible)
   const refreshOffersRef = useRef(fetchAll)
   const sentPushEventAtRef = useRef<Map<string, number>>(new Map())
+
+  // Provider-side timeout report (fast path only; the server sweep advances expired offers
+  // within ~5 s on its own). Uses the attempt id remembered when the offer was visible, so it
+  // works after the offer and the booking stopped being readable. The server ignores a report
+  // for an attempt that is no longer pending or a booking that is no longer open.
+  const reportOfferTimeout = useCallback(
+    async (report: OfferTimeoutReport) => {
+      // Hidden and retained-offer cleanup already happened in onExpired (this attempt only).
+
+      console.info('[useWalkerFlow] offer timeout report', {
+        request_id: report.requestId,
+        attempt_id: report.attemptId,
+        provider_id: profileId,
+        late_ms: report.reportedAtMs - report.deadlineMs,
+      })
+
+      const hasAuth = await prepareEdgeFunctionAuth()
+      if (hasAuth) {
+        const { data, error: fnError } = await invokeEdgeFunction('decline-dispatch', {
+          body: {
+            requestId: report.requestId,
+            attemptId: report.attemptId,
+            timeoutSeconds: 20,
+          },
+        })
+        if (fnError) {
+          console.warn('[useWalkerFlow] offer timeout report failed (server sweep will advance):', fnError)
+        } else {
+          console.info('[useWalkerFlow] offer timeout reported', {
+            request_id: report.requestId,
+            attempt_id: report.attemptId,
+            result: data ?? null,
+          })
+        }
+      }
+
+      await fetchAllRef.current('offer_timeout')
+    },
+    [profileId],
+  )
+
+  useEffect(() => {
+    reportOfferTimeoutRef.current = (report) => {
+      void reportOfferTimeout(report)
+    }
+    // Countdown of this exact attempt ended (reported or not): stop showing it. A newer attempt
+    // for the same booking is unaffected.
+    offerExpiredRef.current = (attemptId, requestId) => {
+      addDeclinedOffer(attemptId, requestId)
+      clearRetainedIncomingOffer(requestId, attemptId)
+    }
+  }, [reportOfferTimeout, addDeclinedOffer, clearRetainedIncomingOffer])
 
   useEffect(() => {
     const nextOfferIds = new Set(activeOffers.map((offer) => offer.id))
@@ -2492,6 +2593,19 @@ export function useWalkerFlow(profileId: string, profileName: string) {
         return
       }
 
+      // Countdown already over on this device: do not send a late accept (the server would
+      // refuse an expired attempt anyway). The timeout is still reported for this attempt.
+      if (isOfferAttemptExpired(offer.id)) {
+        console.info('[useWalkerFlow] accept blocked: offer expired', { request_id: requestId, attempt_id: offer.id })
+        setError('This offer has expired.')
+        clearRetainedIncomingOffer(requestId, offer.id)
+        return
+      }
+
+      // The provider answered this attempt: never report it as a timeout, whatever the
+      // accept outcome (a refused late accept is expired by the server sweep).
+      markOfferHandled(offer.id)
+
       const hasAuth = await prepareEdgeFunctionAuth()
       if (!hasAuth) {
         setError('Authentication issue. Please refresh and try again.')
@@ -2506,6 +2620,25 @@ export function useWalkerFlow(profileId: string, profileName: string) {
       })
 
       if (fnError || !data?.ok) {
+        // accept-dispatch answers 409 with the RPC reason when the attempt can no longer be
+        // accepted (expired, no longer pending, booking closed or assigned, other provider).
+        let serverReason: string | null = null
+        try {
+          const context = (fnError as { context?: unknown } | null)?.context
+          if (context instanceof Response) {
+            const body = (await context.clone().json()) as { error?: unknown }
+            if (typeof body?.error === 'string') serverReason = body.error
+          }
+        } catch {
+          serverReason = null
+        }
+        if (serverReason && /expired|no longer pending|not pending|not open|already assigned|not assigned|not found/i.test(serverReason)) {
+          console.info('[useWalkerFlow] accept refused by server', { request_id: requestId, attempt_id: offer.id, reason: serverReason })
+          setError('This offer is no longer available.')
+          clearRetainedIncomingOffer(requestId, offer.id)
+          await fetchAll()
+          return
+        }
         const errorMsg = data?.result?.code || fnError?.message || 'Failed to accept job'
         // Only show specific errors, ignore generic ones
         if (errorMsg.toLowerCase().includes('no_session') || errorMsg.toLowerCase().includes('jwt')) {
@@ -2630,7 +2763,7 @@ export function useWalkerFlow(profileId: string, profileName: string) {
         relatedJobId: requestId,
       })
     },
-    [activeOffers, openJobs, profileId, profileName, fetchAll, sendPushEvent, walkerPosition, showStateMessage, clearRetainedIncomingOffer],
+    [activeOffers, openJobs, profileId, profileName, fetchAll, sendPushEvent, walkerPosition, showStateMessage, clearRetainedIncomingOffer, markOfferHandled, isOfferAttemptExpired],
   )
 
   const unassignFutureJob = useCallback(
@@ -2683,23 +2816,22 @@ export function useWalkerFlow(profileId: string, profileName: string) {
         source_screen: 'walker_dashboard',
       })
 
-      const offer = activeOffers.find((o) => o.request_id === requestId)
+      // The attempt id survives the offer leaving activeOffers (expired offers are no longer
+      // readable after C1b), so a decline at the last moment still reaches the server.
+      const attemptId = activeOffers.find((o) => o.request_id === requestId)?.id ?? getOfferAttemptId(requestId)
 
-      setDeclinedIds((prev) => {
-        const next = new Set(prev)
-        next.add(requestId)
-        return next
-      })
-      clearRetainedIncomingOffer(requestId)
-
-      if (!offer) {
+      if (!attemptId) {
+        clearRetainedIncomingOffer(requestId)
         await fetchAll()
         return
       }
+      addDeclinedOffer(attemptId, requestId)
+      clearRetainedIncomingOffer(requestId, attemptId)
+      markOfferHandled(attemptId)
 
       console.info('[useWalkerFlow] decline dispatch', {
         request_id: requestId,
-        attempt_id: offer.id,
+        attempt_id: attemptId,
         provider_id: profileId,
         reason,
       })
@@ -2713,7 +2845,7 @@ export function useWalkerFlow(profileId: string, profileName: string) {
       const { data, error: fnError } = await invokeEdgeFunction('decline-dispatch', {
         body: {
           requestId,
-          attemptId: offer.id,
+          attemptId,
           timeoutSeconds: 20,
         },
       })
@@ -2723,7 +2855,7 @@ export function useWalkerFlow(profileId: string, profileName: string) {
       } else {
         console.info('[useWalkerFlow] decline dispatch advanced', {
           request_id: requestId,
-          attempt_id: offer.id,
+          attempt_id: attemptId,
           provider_id: profileId,
           reason,
           result: data ?? null,
@@ -2732,7 +2864,7 @@ export function useWalkerFlow(profileId: string, profileName: string) {
 
       await fetchAll()
     },
-    [profileId, activeOffers, fetchAll, clearRetainedIncomingOffer],
+    [profileId, activeOffers, fetchAll, clearRetainedIncomingOffer, getOfferAttemptId, markOfferHandled, addDeclinedOffer],
   )
 
   const markArrived = useCallback(
@@ -3327,6 +3459,7 @@ export function useWalkerFlow(profileId: string, profileName: string) {
 
     openJobs: visibleOpenJobs,
     activeOffers,
+    offerTimers,
     activeJob: activeJobs[0] ?? null,
     activeJobs,
     onTheWayJobs,

@@ -1,0 +1,28 @@
+# Dispatch timeout reliability, AFTER 2026121701 (lock ordering / stale-attempt safety), no cron job in the lab.
+D01-accept-expired-pending-attempt REJECTED
+D02-rank2-candidate-accepts-rank1-offer REJECTED
+D03-accept-with-other-bookings-attempt REJECTED
+D04-offered-walker-accepts-live-offer OK
+D05-accept-on-cancelled-booking REJECTED
+D06-late-decline-of-expired-offer ADVANCED_AS_TIMEOUT
+D07-stale-decline-after-sweep-live-next-offer NO_EFFECT
+D08-stale-decline-advances-booking IGNORED
+D09-decline-on-cancelled-booking IGNORED
+D10-decline-by-other-candidate REJECTED
+D11-explicit-decline-live-offer ADVANCED
+D12-sweep-cancels-expired-attempt-of-cancelled-booking CANCELLED
+D13-sweep-exhausts-last-candidate EXHAUSTED
+D14-sweep-advance-is-logged LOGGED
+D15-sweep-vs-locked-booking SKIPPED
+D16-locked-booking-advanced-on-next-run ADVANCED
+D17-late-decline-vs-sweep NO_DEADLOCK_ONE_OFFER
+S01-deadlocks NONE
+S02-session-errors NONE
+S03-accepted-after-expiry NONE
+S04-assigned-walker-not-offered NONE
+S05-state-invariants OK
+# M: request patterns of the old and the new provider app through the real Edge handlers.
+M01-new-app-timeout-report-after-expiry ONE_NEXT_OFFER_AS_TIMEOUT
+M02-provider-20s-timeout-on-60s-scheduled-offer ADVANCED
+M03-old-app-accept-after-expiry REFUSED_409
+M04-accept-before-expiry OK

@@ -1,0 +1,34 @@
+# Dispatch timeout reliability, AFTER 2026121701 + 2026121702 with the production cron job seeded in the lab and
+# switched to '5 seconds' by the real migration runner. pg_cron runs it; no app or Edge Function drives expiry.
+# R cases run only with REGLI_SECURITY_LAB_REALTIME=1.
+E01-cron-job EVERY_5S_COMMAND_UNCHANGED
+E02-asap-20s-offer-advanced-by-server ADVANCED_WITHIN_6_5S
+E03-next-provider-sees-offer VISIBLE
+E04-expired-provider-loses-booking HIDDEN
+E05-scheduled-offer-advanced-by-server ADVANCED_WITHIN_6_5S
+E06-all-candidates-time-out EXHAUSTED
+E07-cancelled-during-offer NO_ADVANCE_ATTEMPT_CANCELLED
+E08-cancel-not-classified-as-timeout OK
+H01-provider-late-timeout-decline ONE_NEXT_OFFER
+H02-provider-cannot-read-expired-booking HIDDEN
+H03-accept-after-expiry REJECTED
+H04-next-provider-accepts OK
+H05-stale-decline-after-acceptance NO_EFFECT
+H06-explicit-decline ADVANCED
+P01-idle-sweep-with-50k-attempts UNDER_50MS
+P02-backlog-150-expired-offers CLEARED_BY_CRON
+P03-backlog-no-duplicate-offers NONE
+P04-cron-cadence EVERY_5S_ALL_SUCCEEDED
+P05-cron-connections ONE_SHORT_CONNECTION_PER_RUN
+R01-next-provider-realtime-offer DELIVERED
+R02-expired-provider-no-foreign-offer NOT_DELIVERED
+# M: request patterns of the old and the new provider app through the real Edge handlers.
+M01-new-app-timeout-report-after-expiry ONE_NEXT_OFFER_AS_TIMEOUT
+M02-provider-20s-timeout-on-60s-scheduled-offer ADVANCED
+M03-old-app-accept-after-expiry REFUSED_409
+M04-accept-before-expiry OK
+# T: scheduled timeouts with no app open (production windows: first 60 s, subsequent 20 s).
+T01-scheduled-first-offer-server-window SERVER_60S
+T02-next-provider-after-first-scheduled-offer AFTER_60_TO_65S
+T03-scheduled-subsequent-offer-server-window SERVER_20S
+T04-next-provider-after-subsequent-scheduled-offer AFTER_20_TO_25S
