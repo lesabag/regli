@@ -116,7 +116,11 @@ seed_job="select cron.schedule('advance-dispatch', '* * * * *', \$cmd\$
   select * from public.process_expired_dispatch_attempts(100, 20);
   \$cmd\$);"
 sabotage X05-no-job "$M2" 'expected exactly one advance-dispatch job, found 0' "select 1;"
+# Production job id 33 (the C0 state probe and deploy-dtr-db.sh address job 33): lab-only sequence
+# position so the seeded job gets that id.
+echo "select setval('cron.jobid_seq', 32, true);" | LAB_PSQL_USER=supabase_admin lab_write >/dev/null
 echo "$seed_job" | lab_write >/dev/null
+[[ "$(echo "select jobid from cron.job where jobname = 'advance-dispatch';" | lab_psql)" == "33" ]] || die "seeded job is not job 33"
 [[ "$(echo "select md5(command) || ' ' || schedule from cron.job where jobname = 'advance-dispatch';" | lab_psql)" == "73037ef453edc5996abaf99c5f41751a * * * * *" ]] \
   || die "seeded job differs from production"
 sabotage X06-command-drift "$M2" 'differs from the reviewed job' \
@@ -129,6 +133,9 @@ sabotage X09-already-5s-is-noop "$M2" SUCCESS \
   "select cron.alter_job((select jobid from cron.job where jobname = 'advance-dispatch'), schedule := '5 seconds');"
 [[ "$(echo "select schedule || ' ' || active from cron.job where jobname = 'advance-dispatch';" | lab_psql)" == "* * * * * true" ]] || die "sabotage left cron changes behind"
 
+# Deployment verification baselines, state 1 (2026121701 applied, cron 33 every minute).
+"$LAB_ROOT/scripts/test-dtr-verification.sh" 1 || die "deployment verification regression (state 1) failed"
+
 job_before="$(echo "select jobid || '|' || md5(command) || '|' || username || '|' || database || '|' || nodename || '|' || nodeport || '|' || active from cron.job where jobname = 'advance-dispatch';" | lab_psql)"
 fingerprint >"$WORK/dtr-fp-2.txt"
 "$LAB_ROOT/scripts/apply-migration.sh" "$M2"
@@ -138,6 +145,8 @@ job_after="$(echo "select jobid || '|' || md5(command) || '|' || username || '|'
 [[ "$job_before" == "$job_after" ]] || die "cron job identity/command/authorization changed: $job_before -> $job_after"
 [[ "$(echo "select schedule from cron.job where jobname = 'advance-dispatch';" | lab_psql)" == "5 seconds" ]] || die "cron schedule not 5 seconds"
 log "cron job advance-dispatch now every 5 seconds; id, command, user, database, node, active unchanged"
+# Deployment verification baselines, state 2, and fail-closed sabotage (rolled back).
+"$LAB_ROOT/scripts/test-dtr-verification.sh" 2 || die "deployment verification regression (state 2) failed"
 # Re-running the migration body is a no-op (idempotent guard).
 { cat "$REPO_ROOT/supabase/migrations/$M2"; } | lab_write >/dev/null 2>&1 || die "re-running $M2 is not a no-op"
 sleep 12   # let pg_cron run the job a few times before the suite

@@ -1,7 +1,8 @@
 # Dispatch timeout reliability (branch `fix/dispatch-timeout-reliability`)
 
-Status: implemented and lab-verified. **Not deployed.** Database migrations, cron change and the
-provider app change each need explicit approval before any production step.
+Status: **deployed** (2026-12-17). Provider web app with main `b37c23f` (Vercel); step 1
+(2026121701) 12:47 UTC; step 2 (2026121702, cron 33 every 5 s) 14:24 UTC. iOS needs a new
+TestFlight build for the provider-app part. See section 12.
 
 ## 1. Problem (C1b production QA, 2026-12-17)
 
@@ -337,4 +338,29 @@ step 1 never uses it:
   (production mechanism) and 2026121702 through `apply-migration.sh`.
 * `scripts/stage-migrations.sh`, `scripts/deploy-dtr-db.sh`, `sql/dispatch-timeout-predeploy-step2.sql`
   (new; read-only SQL).
+
+## 12. Production deployment record (2026-12-17)
+
+* main fast-forwarded `ca249ea..b37c23f` and pushed; CI build OK, tests 222/209/11 (the known
+  push-copy set); Vercel production serves the new provider app. Production exposes `Date` via
+  `Access-Control-Expose-Headers` to `https://regli.vercel.app` and `regli://localhost`.
+* Step 1: `deploy-dtr-db.sh --step 1 --execute`, rc 0, all post checks passed; 3 x 10 min idle
+  monitoring clean; manual production QA passed (user).
+* Step 2: `deploy-dtr-db.sh --step 2 --execute`: the push applied exactly 2026121702 (history
+  105/105), but the script exited rc 2 in its post checks: **false alarm in the verification
+  baseline**. The C0 state probe pins the cron 33 schedule, and the step 2 post check compared it
+  with `expected/c0-postdeploy-after-dtr.txt` (every minute); live was the intended `5 seconds`.
+  The lab had not caught it because its C0 suite strips the cron section (the lab job was not id
+  33). The skipped post checks were run manually read-only and all passed; 3 x 10 min monitoring:
+  ~120 runs per window, 100 % succeeded, p50 4.5-4.6 ms, max 23 ms, gaps 5.02-5.21 s, no overlap,
+  0 deadlocks, 0 stuck / duplicate offers (idle; no dispatch traffic in the windows).
+* Forward fix (branch `fix/dtr-step2-deployment-verification`):
+  `expected/c0-postdeploy-after-dtr-step2.txt` (state 1 baseline with only the cron 33 schedule
+  changed, equal to the live capture), `scripts/dtr-verify-lib.sh` (one source of the per-state C0
+  baselines and cron 33 identity for the deploy script and the tests), step-specific post checks,
+  `--verify` allowed from a reviewed commit not on main when `supabase/migrations` equals
+  origin/main (execute and dry run unchanged), lab job seeded with the production id 33 and
+  `scripts/test-dtr-verification.sh` (real C0 probe + job identity in both states, fail-closed
+  sabotage of schedule, command, user, active, job id, sweep/accept permissions and owner), offline
+  `tests/dtr-deploy-verification.test.ts`.
 

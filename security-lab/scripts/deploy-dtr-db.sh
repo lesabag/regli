@@ -5,6 +5,9 @@
 #   deploy-dtr-db.sh --project-ref <ref> --commit <full-sha> --step 1 --execute   gates, push 2026121701 ONLY, post checks
 #   deploy-dtr-db.sh --project-ref <ref> --commit <full-sha> --step 2 [--execute] same for 2026121702 (cron every 5 s)
 #   deploy-dtr-db.sh --project-ref <ref> --commit <full-sha> --step N --verify    read-only post checks only
+#     (--verify may run from a reviewed commit that is not on main yet, e.g. a verification fix,
+#      provided its supabase/migrations is byte-identical to origin/main; --execute and the dry run
+#      always require HEAD = local main = origin/main = the approved commit)
 #
 # Step 1 and step 2 are separate deployments with separate explicit approvals. Both migrations are
 # on main, and a standard `supabase db push` would apply BOTH: step 1 therefore pushes from a
@@ -36,6 +39,7 @@ LAB="$REPO/security-lab"
 BASE="$LAB/baseline-c0"
 MARKERS="$HOME/.regli-deploy"
 source "$LAB/scripts/stage-migrations.sh"
+source "$LAB/scripts/dtr-verify-lib.sh"
 
 REF="" COMMIT="" STEP="" EXECUTE=0 VERIFY=0
 while [[ $# -gt 0 ]]; do
@@ -85,9 +89,11 @@ expected_fingerprint() { # <step-state 0|1> -> expected live fingerprint (sorted
   apply_delta "$BASE/remote-fingerprint.txt" "$LAB/expected/c0-fingerprint-delta.txt" >"$OUT/fp-c0.txt"
   apply_delta "$OUT/fp-c0.txt" "$LAB/expected/c1a-fingerprint-delta.txt" >"$OUT/fp-c1a.txt"
   apply_delta "$OUT/fp-c1a.txt" "$LAB/expected/c1b-fingerprint-delta.txt" >"$OUT/fp-c1b.txt"
+  # state 2 = state 1: 2026121702 changes no fingerprint line (expected/dispatch-timeout-fingerprint-delta-2.txt is empty)
+  [[ ! -s "$LAB/expected/dispatch-timeout-fingerprint-delta-2.txt" ]] || return 1
   if [[ "$1" == 0 ]]; then cat "$OUT/fp-c1b.txt"; else apply_delta "$OUT/fp-c1b.txt" "$LAB/expected/dispatch-timeout-fingerprint-delta-1.txt"; fi
 }
-security_state() { # <step-state 0|1>: C1b / C1a / C0 / Hotfix A against the reviewed files
+security_state() { # <state 0|1|2> (dtr-verify-lib.sh): C1b / C1a / C0 / Hotfix A against the reviewed files
   local s="$1"
   q "$LAB/sql/fingerprint.sql" >"$OUT/fp-live-$s.txt" || return 1
   [[ -s "$OUT/fp-live-$s.txt" ]] || return 1
@@ -103,17 +109,13 @@ security_state() { # <step-state 0|1>: C1b / C1a / C0 / Hotfix A against the rev
   q "$LAB/sql/c1a-state.sql" >"$OUT/c1a-$s.txt" || return 1
   diff -q "$LAB/expected/c1a-postdeploy-after-c1b.txt" "$OUT/c1a-$s.txt" >/dev/null || { echo "C1a state differs"; return 1; }
   q "$LAB/sql/c0-predeploy.sql" >"$OUT/c0-$s.txt" || return 1
-  local c0exp="$LAB/expected/c0-postdeploy.txt"; [[ "$s" == 1 ]] && c0exp="$LAB/expected/c0-postdeploy-after-dtr.txt"
-  diff -q "$c0exp" "$OUT/c0-$s.txt" >/dev/null || { echo "C0 state differs from $(basename "$c0exp")"; return 1; }
+  dtr_check_c0 "$LAB" "$s" "$OUT/c0-$s.txt" || { echo "C0 state differs from $(basename "$(dtr_c0_expected "$LAB" "$s")")"; return 1; }
   q "$LAB/sql/guard-invariants.sql" >"$OUT/inv-$s.txt" || return 1
   ! grep -q '^violation:' "$OUT/inv-$s.txt" || { echo "Hotfix A invariant violations"; return 1; }
   grep -qx 'info:api_role_privileged_membership | none' "$OUT/inv-$s.txt" || { echo "API role has privileged membership"; return 1; }
 }
 cron_job() { # one line: jobid|schedule|command md5|user|db|active  (never the command text)
-  cat >"$OUT/cron.sql" <<'SQL'
-select 'job' as k, string_agg(jobid || '|' || schedule || '|' || md5(command) || '|' || username || '|' || database || '|' || active, ';') as v
-from cron.job where jobname = 'advance-dispatch';
-SQL
+  dtr_job_sql >"$OUT/cron.sql"
   q "$OUT/cron.sql" | sed -n 's/^job | //p'
 }
 
@@ -129,11 +131,21 @@ ok "project $EXPECTED_REF, HEAD = approved $COMMIT"
 
 echo "== 2. clean release worktree; HEAD = local main = origin/main = approved commit"
 [[ -z "$(git status --porcelain --untracked-files=all)" ]] || fail "worktree not completely clean"
-[[ "$(git rev-parse --verify --quiet refs/heads/main)" == "$COMMIT" ]] || fail "local main is not the approved commit"
 git fetch --quiet origin +refs/heads/main:refs/remotes/origin/main || fail "git fetch origin main failed"
-[[ "$(git rev-parse --verify --quiet refs/remotes/origin/main)" == "$COMMIT" ]] || fail "fetched origin/main is not the approved commit"
-[[ "$(git ls-remote origin refs/heads/main | cut -f1)" == "$COMMIT" ]] || fail "origin main (ls-remote) is not the approved commit"
-ok "clean; HEAD, local main, origin/main = $COMMIT"
+if [[ $VERIFY == 1 && "$(git rev-parse --verify --quiet refs/remotes/origin/main)" != "$COMMIT" ]]; then
+  # Read-only verification from a reviewed commit not (yet) on main: the deployed artifacts
+  # (supabase/migrations) must be byte-identical to origin/main, which must contain both steps.
+  origin_main="$(git rev-parse --verify --quiet refs/remotes/origin/main)" || fail "no origin/main"
+  [[ "$(git ls-remote origin refs/heads/main | cut -f1)" == "$origin_main" ]] || fail "origin main (ls-remote) differs from fetched origin/main"
+  [[ -z "$(git diff --name-only "$origin_main" "$COMMIT" -- supabase/migrations)" ]] || fail "supabase/migrations differs from origin/main"
+  git cat-file -e "$origin_main:supabase/migrations/$M1" && git cat-file -e "$origin_main:supabase/migrations/$M2" || fail "origin/main lacks $M1/$M2"
+  ok "VERIFY ONLY: clean; HEAD = $COMMIT (not on main); supabase/migrations identical to origin/main $origin_main"
+else
+  [[ "$(git rev-parse --verify --quiet refs/heads/main)" == "$COMMIT" ]] || fail "local main is not the approved commit"
+  [[ "$(git rev-parse --verify --quiet refs/remotes/origin/main)" == "$COMMIT" ]] || fail "fetched origin/main is not the approved commit"
+  [[ "$(git ls-remote origin refs/heads/main | cut -f1)" == "$COMMIT" ]] || fail "origin main (ls-remote) is not the approved commit"
+  ok "clean; HEAD, local main, origin/main = $COMMIT"
+fi
 
 echo "== 3. migration files, checksums, order, baseline"
 [[ "$(shasum -a 256 "supabase/migrations/$M1" | cut -d' ' -f1)" == "$SHA1" ]] || fail "$M1 checksum mismatch"
@@ -255,8 +267,8 @@ fi
 
 echo "== 12. post-deployment verification (read-only)"
 post_fail() { echo "POST-CHECK FAILED (step $STEP): $* (evidence: $OUT). No retry; forward-fix only." >&2; exit 2; }
-r="$(security_state 1)" || post_fail "$r"
-ok "fingerprint = pre-state + reviewed delta 1 (2026121702 adds no fingerprint change); C1b delta, C1a, C0, Hotfix A as reviewed"
+r="$(security_state "$STEP")" || post_fail "$r"
+ok "fingerprint = pre-state + reviewed delta 1 (2026121702 adds no fingerprint change); C1b delta, C1a, C0 ($(basename "$(dtr_c0_expected "$LAB" "$STEP")")), Hotfix A as reviewed"
 cat >"$OUT/fns.sql" <<'SQL'
 select k, v from (
   select p.proname::text as k, md5(pg_get_functiondef(p.oid)) || ' ' || p.proowner::regrole::text || ' ' || p.proacl::text || ' ' || p.prosecdef || ' ' || coalesce(array_to_string(p.proconfig, ','), '') as v
@@ -277,11 +289,11 @@ supabase migration list --linked 2>/dev/null >"$OUT/list-post.json" || post_fail
 job="$(cron_job)"
 if [[ $STEP == 1 ]]; then
   history "$OUT/list-post.json" "$((MATCHED_BEFORE_STEP1 + 1))" "2026121702" || post_fail "history is not +2026121701 with 2026121702 still pending"
-  [[ "$job" == "33|* * * * *|73037ef453edc5996abaf99c5f41751a|postgres|postgres|true" ]] || post_fail "cron job 33 changed in step 1: $job"
+  [[ "$job" == "$(dtr_expected_job 1)" ]] || post_fail "cron job 33 changed in step 1: $job"
   ok "history: 2026121701 applied, 2026121702 pending; cron job 33 unchanged (every minute)"
 else
   history "$OUT/list-post.json" "$((MATCHED_BEFORE_STEP1 + 2))" "" || post_fail "history not fully synchronized"
-  [[ "$job" == "33|5 seconds|73037ef453edc5996abaf99c5f41751a|postgres|postgres|true" ]] || post_fail "cron job 33 is not the reviewed 5-second job: $job"
+  [[ "$job" == "$(dtr_expected_job 2)" ]] || post_fail "cron job 33 is not the reviewed 5-second job: $job"
   ok "history synchronized; job 33 every 5 seconds, command/user/database/active unchanged"
 fi
 fn_manifest >"$OUT/functions-post.txt" || post_fail "functions list failed"

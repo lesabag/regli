@@ -34,6 +34,8 @@ scripts/run-dispatch-timeout.sh dispatch timeout reliability: before -> staged p
 scripts/stage-migrations.sh     sourceable: staged workdir without excluded migrations; dry-run parser
 scripts/deploy-dtr-db.sh        production gate for 2026121701 (step 1, staged) / 2026121702 (step 2); never
                                 run by the lab or the tests
+scripts/dtr-verify-lib.sh       sourceable: reviewed C0 baseline and cron 33 identity per deployment state
+scripts/test-dtr-verification.sh  lab regression: real C0 probe on job id 33, fail-closed sabotage (rolled back)
 tests/_guard.ts                 safety layer used by every test
 tests/*.lab.ts                  node:test suites (run with the repo's existing runner)
 expected/                       recorded outcomes, approved migration checksums, reviewed allowlists
