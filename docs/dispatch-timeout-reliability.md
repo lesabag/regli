@@ -364,3 +364,20 @@ step 1 never uses it:
   sabotage of schedule, command, user, active, job id, sweep/accept permissions and owner), offline
   `tests/dtr-deploy-verification.test.ts`.
 
+* Forward fix integrated 2026-12-18: main fast-forwarded `b37c23f..eb4ecef` and pushed (scripts,
+  baselines, tests and docs only; no application runtime, migration or Edge Function change). CI
+  build OK, tests 227/214/11 (failing set identical to `b37c23f`, the known push-copy set), the 5
+  new `dtr-deploy-verification` tests pass; Vercel deployment completed; no database or Edge
+  Function deployment.
+
+### 12.1 Status
+
+| Item | Status |
+|---|---|
+| Step 1 (2026121701) automated verification | PASSED |
+| Step 1 manual production QA | PASSED (user) |
+| Step 2 (2026121702) applied | YES (single `--execute`; post-check rc 2 was the baseline false alarm above) |
+| Step 2 automated verification | PASSED: `deploy-dtr-db.sh --step 2 --verify` from main `eb4ecef`, rc 0, 2026-12-18 (105/105; fingerprints, Hotfix A, C0, C1a, C1b as reviewed; four dispatch functions reviewed; cron 33 every 5 s, other cron definitions unchanged; 28 Edge Functions unchanged incl. `send-push-notification` v49; 0 stuck offers, 0 advance failures) |
+| Step 2 manual functional QA (ASAP decline / timeout / background / both apps closed / cancellation / scheduled regression / acceptance) | **PENDING** |
+| Scheduled first-offer timeout 60 s -> 20 s (`run-scheduled-dispatch`) | NOT STARTED; separate release, needs approval after Step 2 QA |
+| No-retry markers `dtr-step1.attempted`, `dtr-step2.attempted` | present; must not be removed |
