@@ -378,6 +378,6 @@ step 1 never uses it:
 | Step 1 manual production QA | PASSED (user) |
 | Step 2 (2026121702) applied | YES (single `--execute`; post-check rc 2 was the baseline false alarm above) |
 | Step 2 automated verification | PASSED: `deploy-dtr-db.sh --step 2 --verify` from main `eb4ecef`, rc 0, 2026-12-18 (105/105; fingerprints, Hotfix A, C0, C1a, C1b as reviewed; four dispatch functions reviewed; cron 33 every 5 s, other cron definitions unchanged; 28 Edge Functions unchanged incl. `send-push-notification` v49; 0 stuck offers, 0 advance failures) |
-| Step 2 manual functional QA (ASAP decline / timeout / background / both apps closed / cancellation / scheduled regression / acceptance) | **PENDING** |
-| Scheduled first-offer timeout 60 s -> 20 s (`run-scheduled-dispatch`) | NOT STARTED; separate release, needs approval after Step 2 QA |
+| Step 2 manual functional QA (ASAP decline / timeout / background / both apps closed / cancellation / scheduled regression / acceptance) | **PASSED 8/8** (user, 2026-12-18), including server-driven dispatch recovery with both apps closed. Step 2 closed. |
+| Scheduled first-offer timeout 60 s -> 20 s (`run-scheduled-dispatch`) | In preparation on `fix/scheduled-dispatch-timeout-20s` (separate release; deployment needs explicit approval) |
 | No-retry markers `dtr-step1.attempted`, `dtr-step2.attempted` | present; must not be removed |
