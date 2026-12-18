@@ -21,6 +21,11 @@ SRC="$LAB_ROOT/scripts/function-sources.sh"
 [[ -z "$(git status --porcelain -- supabase/functions)" ]] || die "uncommitted Edge Function changes"
 "$SRC" "$FN" --ref HEAD --check "$LAB_ROOT/expected/$FN-release-sources.txt" || die "release sources differ"
 "$SRC" "$FN" --ref "$V58_COMMIT" --check "$LAB_ROOT/expected/$FN-v58-sources.txt" || die "v58 sources differ"
+log "sources: release = v58 + one line in $FN/index.ts (DISPATCH_TIMEOUT_SECONDS 60 -> 20)"
+
+# ---------------------------------------------------------------- 1. production database state
+"$LAB_ROOT/scripts/teardown-lab.sh"
+"$LAB_ROOT/scripts/setup-lab.sh"
 V58="$(mktemp -d "$WORK/v58-functions.XXXXXX")"
 cp -R "$REPO_ROOT/supabase/functions/." "$V58/"
 git show "$V58_COMMIT:supabase/functions/$FN/index.ts" >"$V58/$FN/index.ts"
@@ -28,11 +33,6 @@ git show "$V58_COMMIT:supabase/functions/$FN/index.ts" >"$V58/$FN/index.ts"
   || die "v58 tree differs in more than $FN/index.ts"
 [[ "$(git diff "$V58_COMMIT" HEAD --stat -- supabase/functions | tail -1)" == *"1 file changed, 1 insertion(+), 1 deletion(-)"* ]] \
   || die "the release changes more than one line of supabase/functions"
-log "sources: release = v58 + one line in $FN/index.ts (DISPATCH_TIMEOUT_SECONDS 60 -> 20)"
-
-# ---------------------------------------------------------------- 1. production database state
-"$LAB_ROOT/scripts/teardown-lab.sh"
-"$LAB_ROOT/scripts/setup-lab.sh"
 "$LAB_ROOT/scripts/apply-migration.sh" 2026120701_security_hotfix_a_privileges.sql --stage-only
 identity_prelude | lab_psql >/dev/null
 lab_cli migration repair 2026120701 --status applied --local >&2

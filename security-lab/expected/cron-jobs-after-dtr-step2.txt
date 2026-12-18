@@ -1,0 +1,5 @@
+13 | retry-failed-transfers | */5 * * * * | 0e77c0199c5b095d1ed90a772b6ad0d8 | postgres | true
+14 | recover-stuck-payouts | */10 * * * * | 37208f2eb37d8980a673692a07e9cb83 | postgres | true
+29 | run-scheduled-dispatch | * * * * * | b00c479707e01689ec71accb470d0ab7 | postgres | true
+32 | generate-recurring-bookings | 0 2 * * * | 55704c5c04e7e2f23ce2ebe29daaa89c | postgres | true
+33 | advance-dispatch | 5 seconds | 73037ef453edc5996abaf99c5f41751a | postgres | true
