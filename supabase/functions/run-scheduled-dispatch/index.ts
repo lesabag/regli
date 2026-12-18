@@ -21,7 +21,7 @@ function getScheduledDispatchLeadMinutes(): number {
 }
 
 const LEAD_MINUTES = getScheduledDispatchLeadMinutes()
-const DISPATCH_TIMEOUT_SECONDS = 60
+const DISPATCH_TIMEOUT_SECONDS = 20
 
 type ActiveAttemptRow = {
   id: string

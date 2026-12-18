@@ -1,0 +1,9 @@
+172ffa0616aba685f9efb44ae35b307091a3977c14082552e670aff22460414c  supabase/functions/_shared/cors.ts
+0836fb2ef9f1f321582bf258b25e37efb99234c09a754c405ccf975fef7dd793  supabase/functions/_shared/dispatch.ts
+9c07153941edc328c1c21ee3d9dfd05a42246da4a004777129223793cb0a9e46  supabase/functions/_shared/dispatchRanking.ts
+1172905fa49eb3f3e4b68b9e01b16965c8594938157c407e45cc4928dfe8dbb4  supabase/functions/_shared/edgeAuth.ts
+6a3a56e2e2bbd9591470614267f092f2cac77dde8d25a176a84be57acde5cf57  supabase/functions/_shared/providerAvailability.ts
+b3dedcccac3e34a2b1120fd88c5e9add2dc6bdd48abe2d151356d4f09ac951fa  supabase/functions/_shared/requestDogSizes.ts
+4178e5df0dc2f1abc9b21dc155168289117cbe5868eebb4dd3c66b04b6983179  supabase/functions/run-scheduled-dispatch/index.ts
+remote  https://deno.land/std@0.224.0/http/server.ts
+remote  npm:@supabase/supabase-js@2.100.0

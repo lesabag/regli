@@ -1,0 +1,34 @@
+# Scheduled dispatch response window, real Edge handlers, production database state (cron 33 every 5 s).
+# Patched run-scheduled-dispatch (DISPATCH_TIMEOUT_SECONDS = 20): every offer 20 s.
+S01-lead-window-15-min OUTSIDE_NOT_DISPATCHED
+S02-ranking-and-first-offer RANKED_W1_W2_W3_OFFERED_W1
+S03-first-offer-server-window SERVER_20S
+S04-logged-timeout TIMEOUT_SECONDS_20
+S05-provider-sees-offer W1_ONLY
+S06-tick-during-live-offer NO_CHANGE
+S07-next-provider-after-first-offer AFTER_20_TO_25S
+S08-subsequent-offer-server-window SERVER_20S
+S09-expired-provider-loses-offer W2_ONLY
+S10-next-provider-after-subsequent-offer AFTER_20_TO_25S
+S11-candidates-exhausted EXHAUSTED_OPEN_UNASSIGNED
+S12-tick-after-exhaustion SKIPPED
+S13-far-booking-still-queued NOT_DISPATCHED
+D01-explicit-decline-advances ADVANCED_IMMEDIATELY
+D02-next-offer-window-after-decline SERVER_20S
+D03-accept-before-expiry ACCEPTED
+D04-tick-after-acceptance NO_CHANGE
+D05-accept-after-expiry REFUSED_409
+D06-cancel-hides-offer HIDDEN
+D07-cancel-during-dispatch ATTEMPT_CANCELLED_NO_NEXT_OFFER
+D08-tick-after-cancel SKIPPED
+# Pre-existing (unchanged by this release): a cron 29 tick between an offer's expiry and the cron 33
+# sweep treats the dispatch as dead and restarts it (start-dispatch resetExisting) from rank 1.
+R01-tick-in-expiry-gap RESTARTED_FROM_RANK_1
+R02-single-pending-after-gap-tick ONE_PENDING
+A01-asap-first-offer SERVER_20S
+A02-asap-next-provider AFTER_20_TO_25S
+A03-asap-subsequent-window SERVER_20S
+I01-no-duplicate-pending NONE
+I02-no-deadlocks NONE
+I03-no-advance-failures NONE
+I04-cron-job-33-unchanged UNCHANGED
