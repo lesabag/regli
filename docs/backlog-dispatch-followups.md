@@ -68,4 +68,24 @@ Do not upgrade the CLI now.
 See `docs/dispatch-timeout-reliability.md`, section "Scheduled dispatch timeout". The intended
 provider response window is 20 s for ASAP and scheduled. Scheduled **first** offers are created
 with a 60 s server expiry (`run-scheduled-dispatch` `DISPATCH_TIMEOUT_SECONDS = 60`). The minimal
-change (Edge Function deploy, separate approval) is described there. Not changed.
+change (Edge Function deploy, separate approval) is described there.
+
+**Status:** implemented on `fix/scheduled-dispatch-timeout-20s` (`docs/scheduled-dispatch-timeout-20s.md`),
+not deployed; deployment needs explicit approval.
+
+## Cron 29 tick in the expiry -> sweep gap restarts scheduled dispatch (pre-existing)
+
+Found while preparing `fix/scheduled-dispatch-timeout-20s` (lab R01, `docs/scheduled-dispatch-timeout-20s.md` §6).
+If `run-scheduled-dispatch` runs after a scheduled offer expired but before cron 33 swept it, it treats the
+booking as a dead dispatch; `start-dispatch` (`resetExisting`) deletes all attempts and candidates and offers
+rank 1 again (attempt history lost, providers who already timed out are re-offered). Exposure: one gap of
+<= ~5 s per expiry (cron 33 every 5 s). Production: 5 `scheduled_dead_dispatch_recovered` events, all 2026-04.
+Fix direction: treat "pending attempt with expires_at <= now" as in progress (leave it to the sweep) instead
+of dead. Not implemented; needs its own review and approval.
+
+## review-provider-issue starts reassignment dispatch with a 60 s window
+
+`supabase/functions/review-provider-issue/index.ts` `DISPATCH_TIMEOUT_SECONDS = 60` (admin reassignment after
+a provider issue). Not changed by the scheduled 20 s release (no other Edge Function changes). Align to 20 s
+in a separate, approved release. Also update the `src/lib/dispatchOfferDeadline.ts` comment ("first offer:
+server expiry 60 s") with the next app change.
