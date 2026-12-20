@@ -53,3 +53,38 @@ dtr_check_c0() {
     diff -q "$exp" "$3" >/dev/null
   fi
 }
+
+# ------------------------------------------------------------------ Edge Function baselines
+# Reviewed production Edge Function manifests ("slug vN verify_jwt=x ezbr_sha256", 28 lines):
+#   c1b            expected/c1b-functions-predeploy.txt      (historical: run-scheduled-dispatch v58)
+#   scheduled-v59  expected/functions-after-scheduled-v59.txt (run-scheduled-dispatch v59, 2026-12-20;
+#                  every other line identical to c1b)
+# and the reviewed bundle (relative-import closure, scripts/function-sources.sh) of the one function
+# that changed between them.
+
+# dtr_functions_expected <lab-root> <baseline>: path of the reviewed manifest.
+dtr_functions_expected() {
+  case "$2" in
+    c1b) echo "$1/expected/c1b-functions-predeploy.txt" ;;
+    scheduled-v59) echo "$1/expected/functions-after-scheduled-v59.txt" ;;
+    *) echo "dtr_functions_expected: unknown baseline '$2'" >&2; return 1 ;;
+  esac
+}
+
+# dtr_check_functions <lab-root> <baseline> <live-manifest>: 0 only on an exact match (versions,
+# verify_jwt and bundle hashes of all 28 functions; no missing or extra function).
+dtr_check_functions() {
+  local exp
+  exp="$(dtr_functions_expected "$1" "$2")" || return 1
+  [[ -f "$exp" && -s "$3" ]] || return 1
+  diff -q "$exp" "$3" >/dev/null
+}
+
+# dtr_bundle_manifest <lab-root> <baseline>: reviewed run-scheduled-dispatch source manifest.
+dtr_bundle_manifest() {
+  case "$2" in
+    c1b) echo "$1/expected/run-scheduled-dispatch-v58-sources.txt" ;;
+    scheduled-v59) echo "$1/expected/run-scheduled-dispatch-release-sources.txt" ;;
+    *) echo "dtr_bundle_manifest: unknown baseline '$2'" >&2; return 1 ;;
+  esac
+}

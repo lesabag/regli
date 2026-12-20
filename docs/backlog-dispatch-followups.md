@@ -96,3 +96,10 @@ Follow-up task / branch: **`fix/admin-reassignment-timeout-20s`** (response wind
 a provider issue). Not changed by the scheduled 20 s release (no other Edge Function changes). Align to 20 s
 in a separate, approved release. Also update the `src/lib/dispatchOfferDeadline.ts` comment ("first offer:
 server expiry 60 s") with the next app change.
+
+## Hotfix B (payments, separate approval): cancelled bookings keep authorized holds
+
+Not dispatch, recorded here so it is not lost: client cancellation does not release the Stripe hold; the
+hold expires about 7 days later and the webhook (`payment_intent.canceled`) then marks the cancelled booking
+`payment_status = failed` (seen again 2026-12-20 08:56:15Z). Pre-existing (`docs/hotfix-c0-release.md`,
+`docs/dispatch-timeout-reliability.md` §6). Belongs to Hotfix B; do not start without approval.

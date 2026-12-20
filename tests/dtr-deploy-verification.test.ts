@@ -5,9 +5,9 @@
 // sabotage cases) runs in the security lab: security-lab/scripts/test-dtr-verification.sh.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import test from 'node:test'
 
 const LAB = join(import.meta.dirname, '..', 'security-lab')
@@ -106,4 +106,101 @@ test('deploy-dtr-db.sh keeps the no-retry protection and the execute-only identi
   const pushes = src.match(/db push --linked --yes/g) ?? []
   assert.equal(pushes.length, 1)
   assert.ok(src.indexOf('if [[ $VERIFY != 1 ]]; then') < src.indexOf('db push --linked --yes'))
+})
+
+// ---------------------------------------------------------------- Edge Function baselines after scheduled v59
+const V58 = 'run-scheduled-dispatch v58 verify_jwt=false 3bbd70e8c13381e6583e61ed60688b627c3986b610995dba6dd4a93c09ffd782'
+const V59 = 'run-scheduled-dispatch v59 verify_jwt=false 6cd89cfa82db04388afb323519b80dae412c24cc0e4d92eb0248999a54f4f7d1'
+
+test('functions baselines: scheduled-v59 = historical c1b with only run-scheduled-dispatch v58 -> v59', () => {
+  const c1b = read('c1b-functions-predeploy.txt').trim().split('\n')
+  const v59 = read('functions-after-scheduled-v59.txt').trim().split('\n')
+  assert.equal(c1b.length, 28)
+  assert.equal(v59.length, 28)
+  assert.deepEqual(c1b.map((l, i) => [l, v59[i]]).filter(([a, b]) => a !== b), [[V58, V59]])
+  assert.ok(v59.some((l) => l.startsWith('send-push-notification v49 verify_jwt=false ')))
+  for (const [b, f] of [['c1b', 'c1b-functions-predeploy.txt'], ['scheduled-v59', 'functions-after-scheduled-v59.txt']]) {
+    assert.equal(bash(`dtr_functions_expected ${JSON.stringify(LAB)} ${b}`).stdout.trim(), join(LAB, 'expected', f))
+  }
+  assert.equal(bash(`dtr_bundle_manifest ${JSON.stringify(LAB)} scheduled-v59`).stdout.trim(), join(LAB, 'expected', 'run-scheduled-dispatch-release-sources.txt'))
+  assert.notEqual(bash(`dtr_functions_expected ${JSON.stringify(LAB)} v60`).status, 0, 'unknown baseline fails')
+  assert.notEqual(bash(`dtr_bundle_manifest ${JSON.stringify(LAB)} any`).status, 0, 'unknown baseline fails')
+})
+
+test('dtr_check_functions: exact manifest only; any version, hash, flag or set drift fails closed', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dtr-fns-'))
+  try {
+    const base = read('functions-after-scheduled-v59.txt')
+    const check = (baseline: string, content: string) => {
+      writeFileSync(join(dir, 'live.txt'), content)
+      return bash(`dtr_check_functions ${JSON.stringify(LAB)} ${baseline} ${JSON.stringify(join(dir, 'live.txt'))}`).status
+    }
+    assert.equal(check('scheduled-v59', base), 0, 'live production after the v59 deploy')
+    assert.notEqual(check('c1b', base), 0, 'the historical baseline rejects v59 (the original post-check failure)')
+    assert.equal(check('c1b', read('c1b-functions-predeploy.txt')), 0)
+    const variants: Record<string, string> = {
+      'still v58': base.replace(V59, V58),
+      'v60 same hash': base.replace('run-scheduled-dispatch v59 ', 'run-scheduled-dispatch v60 '),
+      'v59 other bundle': base.replace('6cd89cfa82db04388afb323519b80dae412c24cc0e4d92eb0248999a54f4f7d1', '0'.repeat(64)),
+      'v59 verify_jwt true': base.replace('run-scheduled-dispatch v59 verify_jwt=false', 'run-scheduled-dispatch v59 verify_jwt=true'),
+      'push v50': base.replace(/^send-push-notification v49 /m, 'send-push-notification v50 '),
+      'other function hash': base.replace(/^(start-dispatch v\d+ verify_jwt=false )[0-9a-f]{64}$/m, `$1${'1'.repeat(64)}`),
+      'function missing': base.split('\n').filter((l) => !l.startsWith('advance-dispatch ')).join('\n'),
+      'extra function': `${base}evil-function v1 verify_jwt=false ${'2'.repeat(64)}\n`,
+      empty: '',
+    }
+    for (const [what, content] of Object.entries(variants)) {
+      assert.notEqual(content, base, `${what}: variant must differ`)
+      assert.notEqual(check('scheduled-v59', content), 0, `${what}: must fail`)
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('run-scheduled-dispatch bundle check: only the reviewed v59 closure passes', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dtr-rsd-'))
+  const SRC = join(LAB, 'scripts', 'function-sources.sh')
+  const REL = join(LAB, 'expected', 'run-scheduled-dispatch-release-sources.txt')
+  const V58M = join(LAB, 'expected', 'run-scheduled-dispatch-v58-sources.txt')
+  // A "download": exactly the files of the release closure, taken from the repository.
+  const files = readFileSync(REL, 'utf8').trim().split('\n').filter((l) => !l.startsWith('remote')).map((l) => l.split('  ')[1])
+  const write = (rel: string, body: string | Buffer) => { mkdirSync(join(dir, dirname(rel)), { recursive: true }); writeFileSync(join(dir, rel), body) }
+  const reset = () => { rmSync(join(dir, 'supabase'), { recursive: true, force: true }); for (const f of files) write(f, readFileSync(join(LAB, '..', f))) }
+  const check = (manifest = REL) => spawnSync('bash', [SRC, 'run-scheduled-dispatch', '--dir', dir, '--check', manifest], { encoding: 'utf8' }).status
+  const INDEX = 'supabase/functions/run-scheduled-dispatch/index.ts'
+  try {
+    reset()
+    assert.equal(check(), 0, 'reviewed v59 bundle')
+    assert.notEqual(check(V58M), 0, 'v59 is not the v58 bundle')
+    // The v58 file (60 s) is rejected against the release manifest and accepted against the v58 manifest.
+    write(INDEX, readFileSync(join(dir, INDEX), 'utf8').replace('const DISPATCH_TIMEOUT_SECONDS = 20', 'const DISPATCH_TIMEOUT_SECONDS = 60'))
+    assert.notEqual(check(), 0, 'v58 index rejected')
+    assert.equal(check(V58M), 0, 'reconstructed v58 index equals the deployed v58 manifest')
+    reset(); write(INDEX, readFileSync(join(dir, INDEX), 'utf8').replace('const DISPATCH_TIMEOUT_SECONDS = 20', 'const DISPATCH_TIMEOUT_SECONDS = 30'))
+    assert.notEqual(check(), 0, 'other timeout rejected')
+    reset(); write('supabase/functions/_shared/edgeAuth.ts', `${readFileSync(join(dir, 'supabase/functions/_shared/edgeAuth.ts'), 'utf8')}\n// drift\n`)
+    assert.notEqual(check(), 0, 'shared dependency drift rejected')
+    reset(); write('supabase/functions/run-scheduled-dispatch/extra.ts', 'export {}\n')
+    assert.notEqual(check(), 0, 'extra file in the bundle rejected')
+    reset(); rmSync(join(dir, 'supabase/functions/_shared/cors.ts'))
+    assert.notEqual(check(), 0, 'missing file rejected')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('deploy-dtr-db.sh --functions-baseline: verify only, known values only, no change to the default', () => {
+  const run = (...args: string[]) => spawnSync('bash', [DEPLOY, ...args], { encoding: 'utf8' })
+  const sha = 'b37c23f212401017b59f6314abac979f7fb9da68'
+  assert.equal(run('--project-ref', 'proexrcjtijepaiupvqp', '--commit', sha, '--step', '2', '--functions-baseline', 'scheduled-v59').status, 64, 'not with the dry run')
+  assert.equal(run('--project-ref', 'proexrcjtijepaiupvqp', '--commit', sha, '--step', '2', '--execute', '--functions-baseline', 'scheduled-v59').status, 64, 'not with --execute')
+  assert.equal(run('--project-ref', 'proexrcjtijepaiupvqp', '--commit', sha, '--step', '2', '--verify', '--functions-baseline', 'v60').status, 64, 'unknown baseline')
+  assert.equal(run('--project-ref', 'proexrcjtijepaiupvqp', '--commit', sha, '--step', '2', '--verify', '--functions-baseline').status, 64, 'missing value')
+  const src = readFileSync(DEPLOY, 'utf8')
+  assert.match(src, /FN_BASELINE=c1b FN_BASELINE_SET=0/)
+  assert.match(src, /dtr_check_functions "\$LAB" "\$FN_BASELINE" "\$OUT\/functions-post\.txt"/)
+  assert.match(src, /function-sources\.sh" run-scheduled-dispatch --dir "\$OUT\/rsd" --check "\$\(dtr_bundle_manifest "\$LAB" "\$FN_BASELINE"\)"/)
+  // the pre-deployment gate (dry run / execute) keeps the historical baseline
+  assert.match(src, /diff -q "\$LAB\/expected\/c1b-functions-predeploy\.txt" "\$OUT\/functions-pre\.txt"/)
 })

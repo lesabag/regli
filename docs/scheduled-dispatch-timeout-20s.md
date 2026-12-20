@@ -190,8 +190,7 @@ bundle = v58 manifest afterwards. Never redeploy anything older than v58 (pre-C0
   definitions unchanged; DTR markers intact.
 * Monitoring, 3 x 10 min (09:03–09:36Z): cron 33 119/119/120 runs, 0 failed, p50 4.5 ms, max 19.3 ms, gaps
   5.02–5.37 s, no overlap; cron 29 37/37 runs since deploy, HTTP 200 x36 with the function's ok body, 0
-  auth/misconfig, 1 pg_net client timeout on the first call after the deploy (cold start of the new version;
-  pg_net's 5 s client default, a known pre-existing pattern); 0 deadlocks, 0 lock waits, 0 pending / stuck /
+  auth/misconfig, 1 pg_net client timeout (first cron 29 call after the deploy; see §11); 0 deadlocks, 0 lock waits, 0 pending / stuck /
   duplicate offers, 0 unexpected resets (`scheduled_dead_dispatch_recovered`), 0 dispatch failures, 0
   advance failures. **Idle**: no scheduled dispatch started and no offers were created in the windows, so
   the 20 s first offer is verified in the lab and by the deployed bundle, not yet by live traffic.
@@ -212,3 +211,38 @@ bundle = v58 manifest afterwards. Never redeploy anything older than v58 (pre-C0
 7. All candidates time out: booking ends exhausted / no-provider UX as before.
 8. ASAP regression: first and subsequent offers 20 s, server-driven with both apps closed.
 9. Lead time: a booking due in > 15 min is not dispatched until it enters the 15-minute window.
+
+## 11. Open monitoring findings (after v59)
+
+* **One cron 29 pg_net timeout** on the first cron 29 call after the v59 deploy (2026-12-20 ~09:00Z): pg_net
+  recorded `timed_out` with no status code; the cron job run itself succeeded, and the next 36 calls returned
+  HTTP 200 with the function's ok body. A cold start of the new version is a **hypothesis, not a confirmed
+  root cause**: pg_net's default 5 s client timeout (cron 29 sets none) has also fired before C0 and during
+  C0 (`docs/hotfix-c0-release.md`), and Edge logs were not inspected. Whether the function invocation
+  completed is unknown. To confirm: Edge Function logs for that minute (read-only) or the
+  `scheduled_dispatch_*` events of the next due booking. No change made.
+* **Cancelled booking with an authorized payment** (Hotfix B backlog, unchanged): during the pre-deploy
+  window one already-cancelled booking moved `authorized -> failed` via the Stripe webhook
+  (`payment_intent.canceled`, 08:56:15Z) when its uncaptured hold expired. Client cancellation does not
+  release the hold (known, `docs/hotfix-c0-release.md` pre-existing defects); it belongs to Hotfix B and
+  is not addressed here.
+* Follow-ups (not implemented): `fix/scheduled-dispatch-restart-race`, `fix/admin-reassignment-timeout-20s`
+  (`docs/backlog-dispatch-followups.md`).
+
+## 12. Verification baseline after v59 (`fix/dtr-verification-after-scheduled-v59`)
+
+`deploy-dtr-db.sh --verify` compared the Edge Functions with the historical
+`expected/c1b-functions-predeploy.txt` (run-scheduled-dispatch v58) and therefore always failed its final
+check after the approved v59 deploy. Forward fix:
+
+* `expected/functions-after-scheduled-v59.txt`: the historical manifest with only the
+  `run-scheduled-dispatch` line changed to the exact deployed v59 entry (version, `verify_jwt=false`, ezbr
+  `6cd89cfa…f7d1`); equal to the deploy evidence. The historical files are unchanged.
+* `deploy-dtr-db.sh --step 2 --verify --functions-baseline scheduled-v59`: exact 28-line match (any version,
+  hash, flag, missing or extra function fails) **and** the downloaded production bundle must equal
+  `expected/run-scheduled-dispatch-release-sources.txt` (`function-sources.sh --dir`: drift in any of the 7
+  files, an extra or missing file fails). Default `c1b`; the option is accepted only with `--verify`; every
+  database check and every dry-run / execute gate is unchanged.
+* `deploy-scheduled-timeout.sh` keeps calling the historical default in its pre-deployment gate 5: after the
+  release it can no longer pass (as intended, its marker also refuses a second `--execute`); its
+  `--rollback` path does not use that gate.

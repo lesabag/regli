@@ -8,6 +8,11 @@
 #     (--verify may run from a reviewed commit that is not on main yet, e.g. a verification fix,
 #      provided its supabase/migrations is byte-identical to origin/main; --execute and the dry run
 #      always require HEAD = local main = origin/main = the approved commit)
+#   ... --verify --functions-baseline scheduled-v59
+#     compare the Edge Functions with expected/functions-after-scheduled-v59.txt (run-scheduled-dispatch
+#     v59, deployed 2026-12-20) instead of the historical expected/c1b-functions-predeploy.txt (default
+#     'c1b'), and require the downloaded run-scheduled-dispatch bundle to equal the reviewed release
+#     manifest. Only with --verify; every database check is unchanged.
 #
 # Step 1 and step 2 are separate deployments with separate explicit approvals. Both migrations are
 # on main, and a standard `supabase db push` would apply BOTH: step 1 therefore pushes from a
@@ -41,7 +46,7 @@ MARKERS="$HOME/.regli-deploy"
 source "$LAB/scripts/stage-migrations.sh"
 source "$LAB/scripts/dtr-verify-lib.sh"
 
-REF="" COMMIT="" STEP="" EXECUTE=0 VERIFY=0
+REF="" COMMIT="" STEP="" EXECUTE=0 VERIFY=0 FN_BASELINE=c1b FN_BASELINE_SET=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --project-ref) REF="${2:-}"; shift 2 ;;
@@ -49,11 +54,14 @@ while [[ $# -gt 0 ]]; do
     --step) STEP="${2:-}"; shift 2 ;;
     --execute) EXECUTE=1; shift ;;
     --verify) VERIFY=1; shift ;;
-    *) echo "usage: deploy-dtr-db.sh --project-ref <ref> --commit <full-sha> --step 1|2 [--execute|--verify]" >&2; exit 64 ;;
+    --functions-baseline) [[ $# -ge 2 ]] || { echo "--functions-baseline needs a value" >&2; exit 64; }; FN_BASELINE="$2"; FN_BASELINE_SET=1; shift 2 ;;
+    *) echo "usage: deploy-dtr-db.sh --project-ref <ref> --commit <full-sha> --step 1|2 [--execute|--verify [--functions-baseline c1b|scheduled-v59]]" >&2; exit 64 ;;
   esac
 done
 [[ "$STEP" == 1 || "$STEP" == 2 ]] || { echo "--step must be 1 or 2" >&2; exit 64; }
 [[ $EXECUTE == 1 && $VERIFY == 1 ]] && { echo "--execute and --verify are exclusive" >&2; exit 64; }
+[[ $FN_BASELINE_SET == 1 && $VERIFY != 1 ]] && { echo "--functions-baseline only with --verify" >&2; exit 64; }
+[[ "$FN_BASELINE" == c1b || "$FN_BASELINE" == scheduled-v59 ]] || { echo "--functions-baseline must be c1b or scheduled-v59" >&2; exit 64; }
 OUT="$(mktemp -d /tmp/regli-dtr-deploy.XXXXXX)"
 MODE=$([[ $EXECUTE == 1 ]] && echo EXECUTE || { [[ $VERIFY == 1 ]] && echo VERIFY || echo DRY-RUN; })
 if [[ $STEP == 1 ]]; then TARGET="$M1"; VERSION=2026121701; else TARGET="$M2"; VERSION=2026121702; fi
@@ -297,7 +305,17 @@ else
   ok "history synchronized; job 33 every 5 seconds, command/user/database/active unchanged"
 fi
 fn_manifest >"$OUT/functions-post.txt" || post_fail "functions list failed"
-diff -q "$LAB/expected/c1b-functions-predeploy.txt" "$OUT/functions-post.txt" >/dev/null || post_fail "Edge Functions changed"
+dtr_check_functions "$LAB" "$FN_BASELINE" "$OUT/functions-post.txt" \
+  || post_fail "Edge Functions differ from $(basename "$(dtr_functions_expected "$LAB" "$FN_BASELINE")"): $(diff "$(dtr_functions_expected "$LAB" "$FN_BASELINE")" "$OUT/functions-post.txt" | grep '^[<>]' | tr '\n' ';')"
+if [[ "$FN_BASELINE" == scheduled-v59 ]]; then
+  mkdir -p "$OUT/rsd/supabase/functions"
+  ( cd "$OUT/rsd" && supabase functions download run-scheduled-dispatch --project-ref "$EXPECTED_REF" --use-api >"$OUT/rsd.log" 2>&1 ) \
+    || post_fail "download of production run-scheduled-dispatch failed"
+  rm -rf "$OUT/rsd/supabase/.temp"
+  "$LAB/scripts/function-sources.sh" run-scheduled-dispatch --dir "$OUT/rsd" --check "$(dtr_bundle_manifest "$LAB" "$FN_BASELINE")" >"$OUT/rsd-check.txt" 2>&1 \
+    || post_fail "production run-scheduled-dispatch bundle differs from $(basename "$(dtr_bundle_manifest "$LAB" "$FN_BASELINE")"): $(tr '\n' ';' <"$OUT/rsd-check.txt")"
+  ok "Edge Functions = $(basename "$(dtr_functions_expected "$LAB" "$FN_BASELINE")"); run-scheduled-dispatch v59 bundle = $(basename "$(dtr_bundle_manifest "$LAB" "$FN_BASELINE")")"
+fi
 health health-post.txt || post_fail "health gate: $(cat "$OUT/health-post.txt.diff")"
 q "$LAB/sql/dispatch-timeout-monitor.sql" >"$OUT/monitor.txt" || post_fail "monitor query failed"
 grep -q '^STUCK: .* | 0$' "$OUT/monitor.txt" || post_fail "stuck expired offers: $(grep '^STUCK' "$OUT/monitor.txt")"
