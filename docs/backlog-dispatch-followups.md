@@ -70,10 +70,15 @@ provider response window is 20 s for ASAP and scheduled. Scheduled **first** off
 with a 60 s server expiry (`run-scheduled-dispatch` `DISPATCH_TIMEOUT_SECONDS = 60`). The minimal
 change (Edge Function deploy, separate approval) is described there.
 
-**Status:** implemented on `fix/scheduled-dispatch-timeout-20s` (`docs/scheduled-dispatch-timeout-20s.md`),
-not deployed; deployment needs explicit approval.
+**Status:** DEPLOYED 2026-12-20 (run-scheduled-dispatch v59, main `e79e751`); see
+`docs/scheduled-dispatch-timeout-20s.md` §9.
 
 ## Cron 29 tick in the expiry -> sweep gap restarts scheduled dispatch (pre-existing)
+
+Follow-up task / branch: **`fix/scheduled-dispatch-restart-race`** (cron 29 vs cron 33). Goal: `resetExisting` must
+not restart an active dispatch sequence (an expired-but-unswept pending attempt is still in progress), while
+legitimate stalled-dispatch recovery (no attempt at all, or a sequence that really died) keeps working.
+Not implemented; separate review and approval.
 
 Found while preparing `fix/scheduled-dispatch-timeout-20s` (lab R01, `docs/scheduled-dispatch-timeout-20s.md` §6).
 If `run-scheduled-dispatch` runs after a scheduled offer expired but before cron 33 swept it, it treats the
@@ -84,6 +89,8 @@ Fix direction: treat "pending attempt with expires_at <= now" as in progress (le
 of dead. Not implemented; needs its own review and approval.
 
 ## review-provider-issue starts reassignment dispatch with a 60 s window
+
+Follow-up task / branch: **`fix/admin-reassignment-timeout-20s`** (response window consistency). Not implemented.
 
 `supabase/functions/review-provider-issue/index.ts` `DISPATCH_TIMEOUT_SECONDS = 60` (admin reassignment after
 a provider issue). Not changed by the scheduled 20 s release (no other Edge Function changes). Align to 20 s

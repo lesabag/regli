@@ -172,3 +172,43 @@ deploy-scheduled-timeout.sh --project-ref proexrcjtijepaiupvqp --commit fcc78211
 `--rollback` requires HEAD = `fcc7821` with the v58 closure, production = a post-release version whose
 bundle = the release manifest, its own marker (`std-rollback.attempted`), and verifies the deployed
 bundle = v58 manifest afterwards. Never redeploy anything older than v58 (pre-C0).
+
+## 9. Production deployment record (2026-12-20)
+
+* Integration (approved): main fast-forwarded `fcc7821..9a001bf` (implementation, unchanged), docs-only
+  `1af25a9` cherry-picked as `e79e751`; pushed without force. CI build OK, tests 231/218/11 (failing set
+  identical to `fcc7821`), the 4 new tests pass; Vercel deployment completed (no app change).
+* From a clean worktree at `e79e751`: `--preflight` PASSED, dry run PASSED, then `--execute` once
+  (marker `~/.regli-deploy/std-release.attempted` 08:59:16Z): all gates passed again, deploy command rc 0,
+  post checks passed. **`run-scheduled-dispatch` v59**, ACTIVE, `verify_jwt=false`, ezbr
+  `6cd89cfa82db04388afb323519b80dae412c24cc0e4d92eb0248999a54f4f7d1`.
+* Post verification (read-only): downloaded v59 bundle = release manifest (`DISPATCH_TIMEOUT_SECONDS = 20`;
+  the other six files and both pinned imports unchanged; C0 `resolveEdgeCaller` path unchanged); the other
+  27 functions unchanged (`send-push-notification` v49); `deploy-dtr-db.sh --step 2 --verify`: fingerprint,
+  C1b delta, C1a, C0, Hotfix A, four dispatch functions, 105/105, cron 33 every 5 s all OK, stopping only at
+  its function list (expected: `run-scheduled-dispatch` v58 -> v59 is the only difference); 5 cron
+  definitions unchanged; DTR markers intact.
+* Monitoring, 3 x 10 min (09:03–09:36Z): cron 33 119/119/120 runs, 0 failed, p50 4.5 ms, max 19.3 ms, gaps
+  5.02–5.37 s, no overlap; cron 29 37/37 runs since deploy, HTTP 200 x36 with the function's ok body, 0
+  auth/misconfig, 1 pg_net client timeout on the first call after the deploy (cold start of the new version;
+  pg_net's 5 s client default, a known pre-existing pattern); 0 deadlocks, 0 lock waits, 0 pending / stuck /
+  duplicate offers, 0 unexpected resets (`scheduled_dead_dispatch_recovered`), 0 dispatch failures, 0
+  advance failures. **Idle**: no scheduled dispatch started and no offers were created in the windows, so
+  the 20 s first offer is verified in the lab and by the deployed bundle, not yet by live traffic.
+* Booking/payment snapshot: one already-cancelled booking moved `authorized -> failed` through the Stripe
+  webhook (`payment_intent.canceled` at 08:56:15Z, before the deploy): authorization expiry of a cancelled
+  booking's hold (known pre-existing, Hotfix B scope). No other change.
+* Manual production QA: **pending** (§10).
+
+## 10. Manual production QA checklist
+
+1. Scheduled booking (due in 15–20 min), provider app closed: first offer appears; without a response the
+   next provider is offered **20–25 s** later (previously 60–65 s).
+2. Same with the provider app open: countdown shows 20 s; card expires at 0 and the next provider gets it.
+3. Explicit decline of the first scheduled offer: next provider immediately.
+4. Accept the first scheduled offer within 20 s: assigned, tracking/flow as before.
+5. Accept after the countdown (old app or slow tap): refused ("no longer available"), not assigned.
+6. Client cancels during scheduled dispatch: offer disappears, no further offers.
+7. All candidates time out: booking ends exhausted / no-provider UX as before.
+8. ASAP regression: first and subsequent offers 20 s, server-driven with both apps closed.
+9. Lead time: a booking due in > 15 min is not dispatched until it enters the 15-minute window.
