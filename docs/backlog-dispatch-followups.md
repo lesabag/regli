@@ -103,3 +103,42 @@ Not dispatch, recorded here so it is not lost: client cancellation does not rele
 hold expires about 7 days later and the webhook (`payment_intent.canceled`) then marks the cancelled booking
 `payment_status = failed` (seen again 2026-12-20 08:56:15Z). Pre-existing (`docs/hotfix-c0-release.md`,
 `docs/dispatch-timeout-reliability.md` §6). Belongs to Hotfix B; do not start without approval.
+
+## HIGH: payment hold not released when dispatch is exhausted
+
+Follow-up task / branch: **`fix/payment-hold-release-on-dispatch-exhaustion`** (payment lifecycle investigation).
+Not implemented; needs its own review and approval. Do not release holds, cancel bookings or call Stripe as part
+of the investigation without explicit approval.
+
+Found during `fix/stale-no-provider-state-after-scheduled-booking` (`docs/stale-no-provider-card.md`). Read-only
+production state on 2026-12-21. All three bookings are from the same client and are `baby_sitter`, created
+2026-12-20:
+
+| Booking | Type | `status / dispatch_state / smart_dispatch_state` | DB `payment_status` | Other fields |
+|---|---|---|---|---|
+| `66de6724` | ASAP | open / dispatched / exhausted (09:46:09Z) | `authorized` | `payment_authorized_at` 09:45:50Z, no `paid_at` / `refunded_at` |
+| `df5fb7ab` | scheduled (10:03Z) | open / dispatched / exhausted (09:48:44Z) | `authorized` | `payment_authorized_at` 09:47:10Z, no `paid_at` / `refunded_at` |
+| `1f4485fe` | scheduled (10:05Z) | open / dispatched / exhausted (09:50:18Z) | `authorized` | `payment_authorized_at` 09:49:20Z, no `paid_at` / `refunded_at` |
+
+Each booking has a PaymentIntent id. `public.stripe_events` has **no** webhook event for any of the three
+PaymentIntents.
+
+* **Database vs Stripe status.** `payment_status = authorized` is the **database** value only. The actual
+  Stripe PaymentIntent status has **not** been checked: no Stripe call was made. It is presumably
+  `requires_capture`, but may already have changed without a recorded webhook. The investigation must read
+  the PaymentIntent status (approved, read-only Stripe access) before drawing conclusions, and handle
+  every state: `requires_payment_method`, `requires_capture`, `succeeded`, `canceled`.
+* **Impact to confirm.** An exhausted booking with no provider may hold the client's funds until the
+  authorization expires (about 7 days). The booking also stays `open`.
+* **Questions:**
+  * Which component owns the "exhausted -> release hold / cancel booking" transition (dispatch, client,
+    admin, scheduled job)?
+  * Should a scheduled booking whose `scheduled_for` passed while exhausted be closed?
+  * Does a retry ("Try again") need the existing authorization?
+* **Related:**
+  * Hotfix B: client cancellation does not release the hold. See the section above,
+    `docs/hotfix-c0-release.md` and `docs/dispatch-timeout-reliability.md` §6 (cancelled ASAP bookings stay
+    `authorized`).
+  * The Hotfix B Stripe ownership audit: create-payment-intent P0s and the capture flag.
+  * The payment reconciliation backlog: the database `payment_status` vs the Stripe PaymentIntent status.
+  * Keep this item separate from Hotfix B, but sequence and review it together with Hotfix B.

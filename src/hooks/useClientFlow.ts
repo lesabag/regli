@@ -4407,7 +4407,17 @@ export function useClientFlow(profileId: string, _profileName: string) {
           reason: 'booking_timing_not_asap',
         })
         resetBookingInputs('request_created_scheduled')
-        dismissedExhaustedRequestIdRef.current = null
+        // The previous flow ends here: its exhausted request (still shown, or already cleared from
+        // the screen) stays dismissed so hydration / Realtime cannot re-adopt it through
+        // lastActiveJobIdRef. A live previous request is left alone; lastActiveJobIdRef is kept
+        // (completion detection).
+        const previousJob = currentJobRef.current
+        const previousFlowJobId = lastActiveJobIdRef.current
+        if (previousJob?.smart_dispatch_state === 'exhausted') {
+          dismissedExhaustedRequestIdRef.current = previousJob.id
+        } else if (previousFlowJobId && exhaustedDispatchNotifiedRef.current.has(previousFlowJobId)) {
+          dismissedExhaustedRequestIdRef.current = previousFlowJobId
+        }
         clearOptimisticSearching('request_created_scheduled')
         clearSearchAttempt()
         setScreenState('idle')

@@ -11,6 +11,7 @@
     "test:booking-smoke": "node --test --experimental-strip-types tests/booking-dispatch-smoke.test.ts",
     "test:wheel-picker": "node --test --test-concurrency=1 --experimental-strip-types tests/browser/schedule-wheel-picker.browser.ts",
     "test:offer-timeout": "node --test --test-concurrency=1 --experimental-strip-types tests/browser/dispatch-offer-timeout.browser.ts",
+    "test:stale-card": "node --test --test-concurrency=1 --experimental-strip-types tests/browser/stale-no-provider.browser.ts",
     "test:security-lab": "node --test --test-concurrency=1 --experimental-strip-types security-lab/tests/*.lab.ts",
     "lint": "eslint .",
     "preview": "vite preview",
